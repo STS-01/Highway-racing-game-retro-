@@ -473,7 +473,7 @@ func _build_guardrails(points: Array[Vector3]) -> void:
         body.name = "GuardrailCollision"
         body.add_to_group("guardrails")
         var collision := CollisionShape3D.new()
-        var shape := rail_visual.mesh.create_trimesh_shape()
+        var shape := _make_rail_collision(rail_path).create_trimesh_shape()
         shape.backface_collision = true
         collision.shape = shape
         body.add_child(collision)
@@ -481,6 +481,25 @@ func _build_guardrails(points: Array[Vector3]) -> void:
 
         for i in range(0, rail_path.size(), 5):
             _add_post(rail_path[i] - Vector3.UP * 0.65, Color(0.43, 0.46, 0.49), 0.65)
+
+func _make_rail_collision(path: Array[Vector3]) -> ArrayMesh:
+    # Only the vertical barrier face blocks the car. Exclude beam tops and
+    # bottoms so a grazing wheel cannot catch a horizontal triangle edge.
+    var vertices := PackedVector3Array()
+    var indices := PackedInt32Array()
+    for p in path:
+        vertices.append(p - Vector3.UP * 0.24)
+        vertices.append(p + Vector3.UP * 0.24)
+    for i in range(path.size() - 1):
+        var n := i * 2
+        indices.append_array(PackedInt32Array([n, n + 1, n + 2, n + 1, n + 3, n + 2]))
+    var arrays := []
+    arrays.resize(Mesh.ARRAY_MAX)
+    arrays[Mesh.ARRAY_VERTEX] = vertices
+    arrays[Mesh.ARRAY_INDEX] = indices
+    var mesh := ArrayMesh.new()
+    mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+    return mesh
 
 func _make_guardrail_beam_mesh(path: Array[Vector3], rail_height: float, rail_thickness: float) -> ArrayMesh:
     # Four vertices per sample create a continuous rectangular beam rather
@@ -702,7 +721,7 @@ func _build_hud() -> void:
     help.position = Vector2(24, 58)
     help.add_theme_font_size_override("font_size", 15)
     help.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
-    help.text = "WASD / ARROWS DRIVE   SPACE HANDBRAKE   C CAMERA   H HEADLIGHTS   L RACING LINE"
+    help.text = "WASD / ARROWS DRIVE   C CAMERA   H HEADLIGHTS   L RACING LINE"
     hud.add_child(help)
 
     var speed_label := Label.new()

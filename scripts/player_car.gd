@@ -1,15 +1,16 @@
 extends CharacterBody3D
 ## Custom arcade vehicle controller using world momentum + local tire grip.
-## Handbrake lowers lateral grip so the body can rotate while momentum carries on.
+## Steering and tire forces are limited by speed and available grip.
 
 @export var acceleration := 20.0
 @export var reverse_acceleration := 9.0
-@export var max_speed := 150.0 / 3.6
+@export var max_speed := 130.0 / 3.6
 @export var brake_strength := 28.0
 @export var rolling_drag := 1.8
-@export var steering_rate := 1.35
-@export var normal_lateral_grip := 15.0
-@export var handbrake_lateral_grip := 2.6
+@export var max_steering_angle := 0.68
+@export var steering_response := 7.0
+@export var max_lateral_acceleration := 13.5
+@export var normal_lateral_grip := 18.0
 @export var gravity := 24.0
 
 const EXTERIOR_LAYER := 2
@@ -19,6 +20,9 @@ var cameras: Array[Camera3D] = []
 var slope_rig: Node3D
 var car_visual: Node3D
 var current_drift_angle := 0.0
+var steering_input := 0.0
+var slide_intensity := 0.0
+var smoke_emitters: Array[GPUParticles3D] = []
 var camera_pivot: Node3D
 var camera_pitch := 0.0
 var mouse_sensitivity := 0.003
@@ -58,7 +62,6 @@ func _physics_process(delta: float) -> void:
     var throttle := Input.get_action_strength("accelerate")
     var brake := Input.get_action_strength("brake")
     var steer := Input.get_action_strength("steer_right") - Input.get_action_strength("steer_left")
-    var handbrake := Input.is_action_pressed("handbrake")
 
     var old_basis := global_transform.basis
     var speed_before := Vector2(velocity.x, velocity.z).length()
@@ -76,23 +79,28 @@ func _physics_process(delta: float) -> void:
         local_velocity.z = move_toward(local_velocity.z, 0.0, rolling_drag * delta)
 
     longitudinal_speed = -local_velocity.z
-    var speed_ratio := clampf(absf(longitudinal_speed) / max_speed, 0.0, 1.0)
-
-    # Preserve world momentum while the chassis rotates, generating a natural slip angle.
+    # A bicycle model gives useful steering at low speed. At speed, limit
+    # yaw to what the tires can approximately support.
+    steering_input = move_toward(steering_input, steer, steering_response * delta)
     var world_momentum := old_basis * local_velocity
-    var direction_sign := signf(longitudinal_speed)
-    var steering_factor := clampf(absf(longitudinal_speed) / 18.0, 0.0, 1.0)
-    var yaw_rate := -steer * steering_rate * steering_factor * direction_sign
-    if handbrake and speed_ratio > 0.12:
-        yaw_rate *= 1.32
+    var speed := absf(longitudinal_speed)
+    var wheel_angle := steering_input * max_steering_angle
+    var requested_yaw := -longitudinal_speed / 2.44 * tan(wheel_angle)
+    var yaw_limit := max_lateral_acceleration / maxf(speed, 1.0) * 1.04
+    var yaw_rate := clampf(requested_yaw, -yaw_limit, yaw_limit)
     rotation.y += yaw_rate * delta
 
     var new_local_velocity := global_transform.basis.inverse() * world_momentum
 
     # Tire grip pulls lateral velocity toward zero. Handbrake lowers that grip,
     # letting the car rotate around its existing momentum; countersteer controls recovery.
-    var lateral_grip := handbrake_lateral_grip if handbrake else normal_lateral_grip
-    new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, lateral_grip * delta)
+    var lateral_grip := minf(normal_lateral_grip, max_lateral_acceleration * 0.90)
+    var slip_recovery := clampf(absf(new_local_velocity.x) / maxf(speed, 1.0) - 0.14, 0.0, 1.0) * 18.0
+    new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, (lateral_grip + slip_recovery) * delta)
+
+    # Limit extreme sideways motion in this arcade handling model.
+    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(15.0))
+    new_local_velocity.x = clampf(new_local_velocity.x, -slip_limit, slip_limit)
 
     current_drift_angle = rad_to_deg(atan2(
         new_local_velocity.x,
@@ -117,12 +125,16 @@ func _physics_process(delta: float) -> void:
     _apply_guardrail_friction(incoming_velocity, delta)
     _align_to_floor(delta)
 
-    _update_suspension(delta, steer, longitudinal_speed)
+    _update_suspension(delta, steering_input, longitudinal_speed)
     if steering_wheel:
         steering_wheel.rotation.z = lerpf(steering_wheel.rotation.z, -steer * 0.62, 8.0 * delta)
-    if smoke_particles:
-        smoke_particles.emitting = handbrake and speed_before > 7.0 and absf(current_drift_angle) > 8.0
-    _update_skid_marks(delta, handbrake and speed_before > 8.0 and absf(current_drift_angle) > 12.0)
+    var actual_local := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+    current_drift_angle = rad_to_deg(atan2(actual_local.x, maxf(absf(actual_local.z), 0.1)))
+    slide_intensity = clampf((absf(actual_local.x) - 0.8) / 3.0, 0.0, 1.0) if speed_before > 8.0 else 0.0
+    for emitter in smoke_emitters:
+        emitter.emitting = slide_intensity > 0.05
+        emitter.amount_ratio = maxf(0.05, slide_intensity)
+    _update_skid_marks(delta, slide_intensity > 0.25)
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
@@ -174,7 +186,7 @@ func _update_suspension(delta: float, steer: float, forward_speed: float) -> voi
             center_y = clampf(ground_local.y + 0.39, rest.y - 0.30, rest.y + 0.22)
         wheel_mounts[i].position.y = center_y
         average_compression += center_y - rest.y
-        wheel_mounts[i].rotation.y = -steer * 0.42 if rest.z < 0.0 else 0.0
+        wheel_mounts[i].rotation.y = -steer * max_steering_angle if rest.z < 0.0 else 0.0
         wheel_nodes[i].rotate_x(-forward_speed * delta / 0.39)
     if not car_visual:
         return
@@ -182,7 +194,7 @@ func _update_suspension(delta: float, steer: float, forward_speed: float) -> voi
     previous_forward_speed = forward_speed
     # Positive X pitch raises the nose of this -Z-facing car.
     var pitch := clampf(acceleration_now * 0.0025, -0.065, 0.05)
-    var roll := clampf(-steer * absf(forward_speed) / 35.0 * 0.055, -0.075, 0.075)
+    var roll := clampf(steer * absf(forward_speed) / 35.0 * 0.065, -0.075, 0.075)
     var heave := clampf(average_compression / maxf(1.0, float(wheel_mounts.size())) * 0.35, -0.05, 0.05)
     var target := Vector3(pitch, heave, roll)
     body_spring_velocity += ((target - body_spring) * 70.0 - body_spring_velocity * 13.0) * delta
@@ -226,11 +238,21 @@ func toggle_headlights() -> bool:
 func _build_car_visual() -> void:
     # Collision is slightly smaller than the visible body to avoid snagging.
     var collision := CollisionShape3D.new()
-    var shape := BoxShape3D.new()
-    shape.size = Vector3(1.78, 0.88, 3.85)
+    # Chamfer the chassis corners so grazing contacts slide past edges.
+    var shape := ConvexPolygonShape3D.new()
+    var hull := PackedVector3Array()
+    for z in [-1.925, -1.65, 1.65, 1.925]:
+        var end_cap := absf(z) > 1.8
+        var w := 0.64 if end_cap else 0.89
+        var bottom := 0.13 if end_cap else 0.0
+        var top := 0.73 if end_cap else 0.88
+        for p in [Vector2(-w + 0.10, bottom), Vector2(w - 0.10, bottom),
+                  Vector2(w, bottom + 0.10), Vector2(w, top - 0.10),
+                  Vector2(w - 0.10, top), Vector2(-w + 0.10, top),
+                  Vector2(-w, top - 0.10), Vector2(-w, bottom + 0.10)]:
+            hull.append(Vector3(p.x, p.y, z))
+    shape.points = hull
     collision.shape = shape
-    # Align the chassis collision bottom with the visual tyre contact height.
-    collision.position.y = 0.44
     add_child(collision)
 
     car_visual = Node3D.new()
@@ -402,7 +424,8 @@ func _build_car_visual() -> void:
     smoke_process.scale_min = 0.35
     smoke_process.scale_max = 1.0
     smoke_particles.process_material = smoke_process
-    car_visual.add_child(smoke_particles)
+    slope_rig.add_child(smoke_particles)
+    _configure_smoke()
 
 func _add_cylinder(parent: Node3D, radius: float, height: float, sides: int, material: Material, pos: Vector3) -> void:
     var node := MeshInstance3D.new()
@@ -416,6 +439,26 @@ func _add_cylinder(parent: Node3D, radius: float, height: float, sides: int, mat
     node.position = pos
     node.material_override = material
     parent.add_child(node)
+
+func _configure_smoke() -> void:
+    var sphere := SphereMesh.new()
+    sphere.radius = 0.12
+    sphere.height = 0.24
+    var material := StandardMaterial3D.new()
+    material.albedo_color = Color(0.66, 0.69, 0.72, 0.38)
+    material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    sphere.material = material
+    smoke_particles.draw_pass_1 = sphere
+    smoke_particles.local_coords = false
+    smoke_particles.position = Vector3(-0.85, 0.3, 1.22)
+    smoke_particles.amount = 64
+    smoke_particles.lifetime = 1.1
+    smoke_particles.visibility_aabb = AABB(Vector3(-12, -5, -12), Vector3(24, 12, 24))
+    smoke_emitters.append(smoke_particles)
+    var other := smoke_particles.duplicate() as GPUParticles3D
+    other.position.x = 0.85
+    slope_rig.add_child(other)
+    smoke_emitters.append(other)
 
 func _update_skid_marks(delta: float, active: bool) -> void:
     skid_timer -= delta
