@@ -245,9 +245,9 @@ func _add_hairpin_apex_markers(points: Array[Vector3]) -> void:
             marker.mesh = marker_mesh
             var along_curve := -2.8 + float(marker_index) * 1.4
             marker.position = apex + side * 5.55 + tangent * along_curve + Vector3.UP * 1.0
+            add_child(marker)
             marker.look_at(marker.position + tangent, Vector3.UP)
             marker.material_override = _material(Color(0.88, 0.16, 0.12) if marker_index % 2 == 0 else Color(0.88, 0.88, 0.78))
-            add_child(marker)
 
 func _smooth_path(anchors: Array[Vector3], subdivisions: int) -> Array[Vector3]:
     var result: Array[Vector3] = []
@@ -301,10 +301,10 @@ func _add_start_line(pos: Vector3) -> void:
     var start_root := Node3D.new()
     start_root.name = "StartLine"
     start_root.position = pos + Vector3.UP * 0.145
+    add_child(start_root)
     if track_points.size() > 1:
         var tangent := (track_points[1] - track_points[0]).normalized()
         start_root.look_at(start_root.position + tangent, Vector3.UP)
-    add_child(start_root)
     for tile_index in range(16):
         var tile := MeshInstance3D.new()
         var tile_mesh := BoxMesh.new()
@@ -324,10 +324,10 @@ func _add_finish_line(pos: Vector3) -> void:
     add_child(marker)
     var arch := Node3D.new()
     arch.position = pos
+    add_child(arch)
     if track_points.size() > 1:
         var finish_tangent := (track_points[track_points.size() - 1] - track_points[track_points.size() - 2]).normalized()
         arch.look_at(pos + finish_tangent, Vector3.UP)
-    add_child(arch)
     _add_roadside_post(arch, Vector3(-4.0, 0.0, 0.0), 5.0)
     _add_roadside_post(arch, Vector3(4.0, 0.0, 0.0), 5.0)
     var beam := MeshInstance3D.new()
