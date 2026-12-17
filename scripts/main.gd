@@ -13,11 +13,22 @@ func _ready() -> void:
     _build_hud()
 
 func _process(delta: float) -> void:
+    _update_vehicle_telemetry()
     if race_started:
         timer = maxf(0.0, timer - delta)
         _update_timer()
         if timer <= 0.0:
             _finish_race("TIME LIMIT")
+
+func _update_vehicle_telemetry() -> void:
+    if not is_instance_valid(player) or hud == null:
+        return
+    var speed_label := hud.get_node_or_null("Speed") as Label
+    var drift_label := hud.get_node_or_null("Drift") as Label
+    if speed_label:
+        speed_label.text = "SPEED  %03d km/h" % int(player.get_speed_kmh())
+    if drift_label:
+        drift_label.text = "SLIP  %05.1f°" % player.get_drift_angle_degrees()
 
 func _build_environment() -> void:
     var world := WorldEnvironment.new()
@@ -194,6 +205,20 @@ func _build_hud() -> void:
     help.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
     help.text = "WASD / ARROWS  DRIVE     SPACE  HANDBRAKE     C  CAMERA"
     hud.add_child(help)
+
+    var speed_label := Label.new()
+    speed_label.name = "Speed"
+    speed_label.position = Vector2(24, 150)
+    speed_label.add_theme_font_size_override("font_size", 22)
+    speed_label.add_theme_color_override("font_color", Color(0.95, 0.88, 0.68))
+    hud.add_child(speed_label)
+
+    var drift_label := Label.new()
+    drift_label.name = "Drift"
+    drift_label.position = Vector2(24, 180)
+    drift_label.add_theme_font_size_override("font_size", 18)
+    drift_label.add_theme_color_override("font_color", Color(0.9, 0.42, 0.24))
+    hud.add_child(drift_label)
 
     var title := Label.new()
     title.anchor_left = 1.0
