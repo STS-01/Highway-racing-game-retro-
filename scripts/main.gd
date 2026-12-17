@@ -1,0 +1,240 @@
+extends Node3D
+
+const CAR_SCRIPT = preload("res://scripts/player_car.gd")
+var hud: CanvasLayer
+var timer := 900.0
+var race_started := false
+var player: CharacterBody3D
+
+func _ready() -> void:
+    _build_environment()
+    _build_track()
+    _build_player()
+    _build_hud()
+
+func _process(delta: float) -> void:
+    if race_started:
+        timer = maxf(0.0, timer - delta)
+        _update_timer()
+        if timer <= 0.0:
+            _finish_race("TIME LIMIT")
+
+func _build_environment() -> void:
+    var world := WorldEnvironment.new()
+    var env := Environment.new()
+    env.background_mode = Environment.BG_SKY
+    env.sky = Sky.new()
+    var sky_mat := ProceduralSkyMaterial.new()
+    sky_mat.sky_top_color = Color(0.018, 0.025, 0.055)
+    sky_mat.sky_horizon_color = Color(0.12, 0.10, 0.13)
+    sky_mat.ground_bottom_color = Color(0.025, 0.035, 0.03)
+    sky_mat.ground_horizon_color = Color(0.08, 0.075, 0.08)
+    env.sky.sky_material = sky_mat
+    env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+    env.ambient_light_color = Color(0.38, 0.40, 0.52)
+    env.ambient_light_energy = 0.45
+    world.environment = env
+    add_child(world)
+
+    var sun := DirectionalLight3D.new()
+    sun.rotation_degrees = Vector3(-48, -25, 0)
+    sun.light_color = Color(0.55, 0.62, 0.9)
+    sun.light_energy = 0.35
+    add_child(sun)
+
+    var ground := MeshInstance3D.new()
+    var plane := PlaneMesh.new()
+    plane.size = Vector2(500, 500)
+    ground.mesh = plane
+    ground.position.y = -0.7
+    var ground_mat := StandardMaterial3D.new()
+    ground_mat.albedo_color = Color(0.045, 0.075, 0.06)
+    ground_mat.roughness = 1.0
+    ground.material_override = ground_mat
+    add_child(ground)
+
+func _build_track() -> void:
+    var points: Array[Vector3] = [
+        Vector3(0, 0, 16), Vector3(0, 0, 5), Vector3(2, 0, -7),
+        Vector3(8, 0, -18), Vector3(12, 0, -30), Vector3(7, 0, -42),
+        Vector3(-3, 0, -53), Vector3(-10, 0, -65), Vector3(-8, 0, -78),
+        Vector3(0, 0, -90), Vector3(9, 0, -102), Vector3(11, 0, -116)
+    ]
+    var road_mesh := _make_ribbon(points, 8.0, 0.12)
+    var road := MeshInstance3D.new()
+    road.mesh = road_mesh
+    var road_mat := StandardMaterial3D.new()
+    road_mat.albedo_color = Color(0.12, 0.13, 0.15)
+    road_mat.roughness = 0.95
+    road.material_override = road_mat
+    add_child(road)
+
+    var collision := StaticBody3D.new()
+    var shape := CollisionShape3D.new()
+    var concave := ConcavePolygonShape3D.new()
+    concave.set_faces(road_mesh.get_faces())
+    shape.shape = concave
+    collision.add_child(shape)
+    add_child(collision)
+
+    for i in range(points.size() - 1):
+        var a := points[i]
+        var b := points[i + 1]
+        var direction := (b - a).normalized()
+        var side := Vector3.UP.cross(direction).normalized()
+        _add_box(a + side * 3.9 + Vector3.UP * 0.13, b + side * 3.9 + Vector3.UP * 0.13, 0.12, Color(0.72, 0.72, 0.66))
+        _add_box(a - side * 3.9 + Vector3.UP * 0.13, b - side * 3.9 + Vector3.UP * 0.13, 0.12, Color(0.72, 0.72, 0.66))
+        if i % 2 == 0:
+            _add_box(a + Vector3.UP * 0.14, a.lerp(b, 0.48) + Vector3.UP * 0.14, 0.10, Color(0.78, 0.68, 0.28))
+
+    for i in range(0, points.size() - 1):
+        var mid := points[i].lerp(points[i + 1], 0.5)
+        var direction := (points[i + 1] - points[i]).normalized()
+        var side := Vector3.UP.cross(direction).normalized()
+        for sign in [-1.0, 1.0]:
+            _add_post(mid + side * sign * 5.0, Color(0.48, 0.50, 0.52))
+    for i in range(35):
+        var z := 10.0 - float(i) * 3.6
+        var x := 16.0 + sin(float(i) * 1.7) * 5.0
+        _add_tree(Vector3(x, 0, z))
+        _add_tree(Vector3(-17.0 + cos(float(i) * 1.3) * 5.0, 0, z - 8.0))
+
+func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> ArrayMesh:
+    var vertices := PackedVector3Array()
+    var indices := PackedInt32Array()
+    for i in range(points.size()):
+        var tangent: Vector3
+        if i == 0:
+            tangent = (points[1] - points[0]).normalized()
+        elif i == points.size() - 1:
+            tangent = (points[i] - points[i - 1]).normalized()
+        else:
+            tangent = (points[i + 1] - points[i - 1]).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        vertices.append(points[i] + side * width * 0.5 + Vector3.UP * y_offset)
+        vertices.append(points[i] - side * width * 0.5 + Vector3.UP * y_offset)
+    for i in range(points.size() - 1):
+        var n := i * 2
+        indices.append_array(PackedInt32Array([n, n + 2, n + 1, n + 1, n + 2, n + 3]))
+    var arrays := []
+    arrays.resize(Mesh.ARRAY_MAX)
+    arrays[Mesh.ARRAY_VERTEX] = vertices
+    arrays[Mesh.ARRAY_INDEX] = indices
+    var mesh := ArrayMesh.new()
+    mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+    return mesh
+
+func _add_box(a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
+    var length := a.distance_to(b)
+    var mesh := BoxMesh.new()
+    mesh.size = Vector3(thickness, thickness, length)
+    var node := MeshInstance3D.new()
+    node.mesh = mesh
+    node.position = (a + b) * 0.5
+    node.look_at(b, Vector3.UP)
+    node.material_override = _material(color)
+    add_child(node)
+
+func _add_post(pos: Vector3, color: Color) -> void:
+    var body := StaticBody3D.new()
+    body.position = pos + Vector3.UP * 0.45
+    var mesh := MeshInstance3D.new()
+    var box := BoxMesh.new()
+    box.size = Vector3(0.12, 0.9, 0.12)
+    mesh.mesh = box
+    mesh.material_override = _material(color)
+    body.add_child(mesh)
+    add_child(body)
+
+func _add_tree(pos: Vector3) -> void:
+    var trunk := MeshInstance3D.new()
+    var cylinder := CylinderMesh.new()
+    cylinder.top_radius = 0.12
+    cylinder.bottom_radius = 0.2
+    cylinder.height = 2.2
+    trunk.mesh = cylinder
+    trunk.position = pos + Vector3.UP * 1.1
+    trunk.material_override = _material(Color(0.16, 0.10, 0.075))
+    add_child(trunk)
+    var crown := MeshInstance3D.new()
+    var cone := SphereMesh.new()
+    cone.radius = 1.35
+    cone.height = 2.8
+    crown.mesh = cone
+    crown.position = pos + Vector3.UP * 3.0
+    crown.material_override = _material(Color(0.035, 0.13, 0.09))
+    add_child(crown)
+
+func _material(color: Color) -> StandardMaterial3D:
+    var mat := StandardMaterial3D.new()
+    mat.albedo_color = color
+    mat.roughness = 1.0
+    return mat
+
+func _build_player() -> void:
+    player = CharacterBody3D.new()
+    player.set_script(CAR_SCRIPT)
+    player.position = Vector3(0, 0.65, 11)
+    add_child(player)
+
+func _build_hud() -> void:
+    hud = CanvasLayer.new()
+    add_child(hud)
+    var label := Label.new()
+    label.name = "Timer"
+    label.position = Vector2(24, 20)
+    label.add_theme_font_size_override("font_size", 26)
+    label.add_theme_color_override("font_color", Color(0.95, 0.88, 0.68))
+    label.text = "15:00"
+    hud.add_child(label)
+
+    var help := Label.new()
+    help.position = Vector2(24, 58)
+    help.add_theme_font_size_override("font_size", 15)
+    help.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
+    help.text = "WASD / ARROWS  DRIVE     SPACE  HANDBRAKE     C  CAMERA"
+    hud.add_child(help)
+
+    var title := Label.new()
+    title.anchor_left = 1.0
+    title.anchor_right = 1.0
+    title.offset_left = -330
+    title.offset_top = 20
+    title.offset_right = -24
+    title.add_theme_font_size_override("font_size", 18)
+    title.add_theme_color_override("font_color", Color(0.9, 0.25, 0.18))
+    title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+    title.text = "TOUGE // TEST RUN"
+    hud.add_child(title)
+
+    var start := Button.new()
+    start.text = "START TEST RUN"
+    start.position = Vector2(24, 100)
+    start.pressed.connect(func():
+        race_started = true
+        start.hide()
+    )
+    hud.add_child(start)
+
+func _update_timer() -> void:
+    var label := hud.get_node_or_null("Timer") as Label
+    if label:
+        var total := int(ceil(timer))
+        label.text = "%02d:%02d" % [total / 60, total % 60]
+
+func _finish_race(reason: String) -> void:
+    race_started = false
+    var panel := Label.new()
+    panel.anchor_left = 0.5
+    panel.anchor_top = 0.5
+    panel.anchor_right = 0.5
+    panel.anchor_bottom = 0.5
+    panel.offset_left = -180
+    panel.offset_top = -35
+    panel.offset_right = 180
+    panel.offset_bottom = 35
+    panel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    panel.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    panel.add_theme_font_size_override("font_size", 30)
+    panel.text = reason
+    hud.add_child(panel)
