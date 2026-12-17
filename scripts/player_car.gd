@@ -23,12 +23,20 @@ var mouse_look_active := false
 var wheel_nodes: Array[Node3D] = []
 var steering_wheel: Node3D
 var smoke_particles: GPUParticles3D
+var radio_player: AudioStreamPlayer
+var radio_is_on := false
 var skid_timer := 0.0
 var suspension_phase := 0.0
 
 func _ready() -> void:
     _build_car_visual()
     _build_cameras()
+    radio_player = AudioStreamPlayer.new()
+    radio_player.name = "RadioPlayer"
+    radio_player.volume_db = -8.0
+    add_child(radio_player)
+    if ResourceLoader.exists("res://audio/radio_track.ogg"):
+        radio_player.stream = load("res://audio/radio_track.ogg")
 
 func _physics_process(delta: float) -> void:
     var throttle := Input.get_action_strength("accelerate")
@@ -107,6 +115,18 @@ func get_speed_kmh() -> float:
 
 func get_drift_angle_degrees() -> float:
     return current_drift_angle
+
+func toggle_radio() -> bool:
+    radio_is_on = not radio_is_on
+    if radio_player and radio_player.stream:
+        if radio_is_on:
+            radio_player.play()
+        else:
+            radio_player.stop()
+    return radio_is_on
+
+func has_radio_track() -> bool:
+    return radio_player != null and radio_player.stream != null
 
 func _build_car_visual() -> void:
     # Collision is slightly smaller than the visible body to avoid snagging.
