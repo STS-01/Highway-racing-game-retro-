@@ -25,6 +25,7 @@ var steering_wheel: Node3D
 var smoke_particles: GPUParticles3D
 var headlight_lights: Array[SpotLight3D] = []
 var headlight_lenses: Array[MeshInstance3D] = []
+var headlight_pivots: Array[Node3D] = []
 var headlights_on := true
 var radio_player: AudioStreamPlayer
 var radio_is_on := false
@@ -135,6 +136,9 @@ func toggle_headlights() -> bool:
     headlights_on = not headlights_on
     for light in headlight_lights:
         light.visible = headlights_on
+    var tween := create_tween().set_parallel(true)
+    for pivot in headlight_pivots:
+        tween.tween_property(pivot, "rotation:x", deg_to_rad(-34.0) if headlights_on else 0.0, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
     for lens in headlight_lenses:
         var mat := lens.material_override as StandardMaterial3D
         if mat:
@@ -185,15 +189,59 @@ func _build_car_visual() -> void:
         _add_part(Vector3(0.07, 0.52, 0.07), Vector3(side * 0.78, 1.00, 0.77), trim)
         _add_part(Vector3(0.22, 0.12, 0.28), Vector3(side * 0.91, 0.83, -0.72), trim)
 
-    # Distinctive pop-up headlight pods, front indicators and rear lamps.
-    for side in [-1.0, 1.0]:
-        _add_part(Vector3(0.54, 0.12, 0.30), Vector3(side * 0.55, 0.79, -1.70), black)
-        _add_part(Vector3(0.42, 0.055, 0.18), Vector3(side * 0.55, 0.86, -1.70), _mat(Color(0.78, 0.78, 0.68)))
-        _add_part(Vector3(0.50, 0.20, 0.07), Vector3(side * 0.58, 0.58, 1.88), red)
-        _add_part(Vector3(0.16, 0.12, 0.07), Vector3(side * 0.78, 0.58, 1.88), _mat(Color(0.92, 0.72, 0.20)))
-
+    # Front and rear bumper details, grille, plate and classic black rub strips.
+    _add_part(Vector3(1.76, 0.13, 0.13), Vector3(0, 0.31, -1.94), trim)
+    _add_part(Vector3(1.76, 0.13, 0.13), Vector3(0, 0.31, 1.94), trim)
+    _add_part(Vector3(0.72, 0.18, 0.045), Vector3(0, 0.61, -1.91), black)
+    _add_part(Vector3(0.42, 0.09, 0.035), Vector3(0, 0.53, -1.94), _mat(Color(0.62, 0.65, 0.62)))
     _add_part(Vector3(0.52, 0.16, 0.04), Vector3(0, 0.52, 1.96), _mat(Color(0.80, 0.80, 0.70)))
     _add_part(Vector3(1.52, 0.08, 0.12), Vector3(0, 0.91, 1.82), black)
+    for side in [-1.0, 1.0]:
+        _add_part(Vector3(0.055, 0.10, 2.35), Vector3(side * 0.895, 0.52, 0.0), trim)
+        _add_part(Vector3(0.055, 0.045, 2.15), Vector3(side * 0.902, 0.67, 0.02), _mat(Color(0.72, 0.70, 0.60)))
+        _add_part(Vector3(0.20, 0.12, 0.16), Vector3(side * 0.91, 0.92, -0.82), black)
+
+    # Hinged pop-up headlamp doors. The pods physically rotate out of the hood
+    # when switched on, rather than merely brightening fixed lamps.
+    for side in [-1.0, 1.0]:
+        var pivot := Node3D.new()
+        pivot.position = Vector3(side * 0.55, 0.81, -1.64)
+        car_visual.add_child(pivot)
+        headlight_pivots.append(pivot)
+        var pod := MeshInstance3D.new()
+        var pod_mesh := BoxMesh.new()
+        pod_mesh.size = Vector3(0.48, 0.11, 0.34)
+        pod.mesh = pod_mesh
+        pod.position = Vector3(0, 0.025, -0.045)
+        pod.material_override = black
+        pivot.add_child(pod)
+
+        var lens := MeshInstance3D.new()
+        var lens_mesh := BoxMesh.new()
+        lens_mesh.size = Vector3(0.38, 0.055, 0.20)
+        lens.mesh = lens_mesh
+        lens.position = Vector3(0, 0.085, -0.065)
+        var lens_mat := StandardMaterial3D.new()
+        lens_mat.albedo_color = Color(1.0, 0.91, 0.70)
+        lens_mat.emission_enabled = true
+        lens_mat.emission = Color(1.0, 0.78, 0.42)
+        lens_mat.emission_energy_multiplier = 1.8
+        lens.material_override = lens_mat
+        pivot.add_child(lens)
+        headlight_lenses.append(lens)
+
+        var headlight := SpotLight3D.new()
+        headlight.position = Vector3(0, 0.12, -0.18)
+        headlight.rotation.x = deg_to_rad(-8.0)
+        headlight.light_color = Color(1.0, 0.86, 0.64)
+        headlight.light_energy = 4.8
+        headlight.spot_range = 58.0
+        headlight.spot_angle = 40.0
+        headlight.spot_attenuation = 1.2
+        headlight.shadow_enabled = true
+        pivot.add_child(headlight)
+        headlight_lights.append(headlight)
+        pivot.rotation.x = deg_to_rad(-34.0)
 
     # Animated low-poly wheel assemblies.
     for side in [-1.0, 1.0]:
