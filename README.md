@@ -43,3 +43,23 @@ First playable handling milestone for a single-player retro touge drifting game.
 3. Add wheel rotation, suspension/body response, and engine/tire audio.
 4. Build the NPC racer with ten skill presets.
 5. Implement race start, course checkpoints, finish detection, and results.
+
+
+## Driving presentation update
+- Original procedural low-poly AE86-inspired liftback body; no third-party game model has been copied.
+- Low-poly mountain ridge silhouettes, pine trees, fog and segmented guardrails.
+- Twin forward-facing spotlights on the player car.
+- Rotating wheel assemblies and steering-wheel input animation.
+- Arcade body roll / pitch and subtle suspension bob as a first-pass weight-transfer visual.
+- Handbrake drift tire smoke and short-lived skid-mark strips.
+- Cockpit dashboard, steering wheel and radio face.
+- Radio toggle on the HUD or with R. To hear music, place a properly licensed audio file at `audio/radio_track.ogg`.
+
+## Asset licensing
+The vehicle and environment meshes in this prototype are generated from original primitive geometry. Models or music taken from other indie games should only be added when their creators explicitly permit reuse and redistribution under a suitable license. Do not extract assets from a game's files without permission.
+
+## Current limitations
+- The car is still a stylized procedural placeholder, not a finished custom sculpted mesh.
+- Weight transfer is currently visual/arcade feedback, not a full four-wheel suspension simulation.
+- Radio playback is wired for a local OGG track; no copyrighted music is bundled.
+- Headlight spotlights and particle effects should be performance-tested in the target renderer.
