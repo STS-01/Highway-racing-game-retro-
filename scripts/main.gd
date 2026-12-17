@@ -309,7 +309,7 @@ func _build_guardrails(points: Array[Vector3]) -> void:
         var rail_path := _offset_track(points, side_sign * 4.65, 1.02)
         var rail_visual := MeshInstance3D.new()
         rail_visual.name = "ContinuousGuardrailVisual"
-        rail_visual.mesh = _make_vertical_rail_mesh(rail_path, 0.34)
+        rail_visual.mesh = _make_guardrail_beam_mesh(rail_path, 0.34, 0.22)
         rail_visual.material_override = _material(Color(0.55, 0.60, 0.65))
         add_child(rail_visual)
 
@@ -332,15 +332,33 @@ func _build_guardrails(points: Array[Vector3]) -> void:
         for i in range(0, rail_path.size(), 5):
             _add_post(rail_path[i] - Vector3.UP * 0.98, Color(0.43, 0.46, 0.49))
 
-func _make_vertical_rail_mesh(path: Array[Vector3], rail_height: float) -> ArrayMesh:
+func _make_guardrail_beam_mesh(path: Array[Vector3], rail_height: float, rail_thickness: float) -> ArrayMesh:
+    # Four vertices per sample create a continuous rectangular beam rather
+    # than a row of visually disconnected cubes.
     var vertices := PackedVector3Array()
     var indices := PackedInt32Array()
-    for point in path:
-        vertices.append(point + Vector3.UP * rail_height * 0.5)
-        vertices.append(point - Vector3.UP * rail_height * 0.5)
+    for i in range(path.size()):
+        var tangent: Vector3
+        if i == 0:
+            tangent = (path[1] - path[0]).normalized()
+        elif i == path.size() - 1:
+            tangent = (path[i] - path[i - 1]).normalized()
+        else:
+            tangent = (path[i + 1] - path[i - 1]).normalized()
+        var side := Vector3.UP.cross(tangent).normalized() * rail_thickness * 0.5
+        var up := Vector3.UP * rail_height * 0.5
+        vertices.append(path[i] + up + side)
+        vertices.append(path[i] + up - side)
+        vertices.append(path[i] - up + side)
+        vertices.append(path[i] - up - side)
     for i in range(path.size() - 1):
-        var n := i * 2
-        indices.append_array(PackedInt32Array([n, n + 1, n + 2, n + 1, n + 3, n + 2]))
+        var n := i * 4
+        var m := n + 4
+        # top, bottom, road-facing side and outer side
+        indices.append_array(PackedInt32Array([n, m, n + 1, n + 1, m, m + 1]))
+        indices.append_array(PackedInt32Array([n + 2, n + 3, m + 2, n + 3, m + 3, m + 2]))
+        indices.append_array(PackedInt32Array([n, n + 2, m, n + 2, m + 2, m]))
+        indices.append_array(PackedInt32Array([n + 1, m + 1, n + 3, n + 3, m + 1, m + 3]))
     var arrays := []
     arrays.resize(Mesh.ARRAY_MAX)
     arrays[Mesh.ARRAY_VERTEX] = vertices
