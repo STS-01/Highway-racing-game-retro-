@@ -126,7 +126,8 @@ func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> Arra
         vertices.append(points[i] - side * width * 0.5 + Vector3.UP * y_offset)
     for i in range(points.size() - 1):
         var n := i * 2
-        indices.append_array(PackedInt32Array([n, n + 2, n + 1, n + 1, n + 2, n + 3]))
+        # Keep triangle winding upward so the concave road collider has floor-facing normals.
+        indices.append_array(PackedInt32Array([n, n + 1, n + 2, n + 1, n + 3, n + 2]))
     var arrays := []
     arrays.resize(Mesh.ARRAY_MAX)
     arrays[Mesh.ARRAY_VERTEX] = vertices
