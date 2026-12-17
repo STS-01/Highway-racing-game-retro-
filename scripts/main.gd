@@ -141,7 +141,8 @@ func _build_track() -> void:
         var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
         var side := Vector3.UP.cross(tangent).normalized()
         var sign := -1.0 if i % 2 == 0 else 1.0
-        _add_tree(center + side * sign * randf_range(10.0, 34.0))
+        var tree_pos := center + side * sign * randf_range(10.0, 34.0)
+        _add_tree(Vector3(tree_pos.x, -0.7, tree_pos.z))
     for i in range(72):
         var center := track_points[min(i * 5, track_points.size() - 1)]
         var tangent := (track_points[min(i * 5 + 1, track_points.size() - 1)] - center).normalized()
@@ -313,7 +314,8 @@ func _scatter_terrain() -> void:
         var extent := randf_range(7.0, 24.0)
         patch_mesh.size = Vector2(extent, extent * randf_range(0.8, 1.8))
         patch.mesh = patch_mesh
-        patch.position = center + side * sign * randf_range(12.0, 54.0) - Vector3.UP * 0.55
+        var patch_pos := center + side * sign * randf_range(12.0, 54.0)
+        patch.position = Vector3(patch_pos.x, -0.64, patch_pos.z)
         patch.rotation.y = randf_range(0.0, TAU)
         var mat := _material(palette[randi() % palette.size()])
         mat.roughness = randf_range(0.84, 1.0)
@@ -331,7 +333,8 @@ func _scatter_terrain() -> void:
         rock_mesh.radius = randf_range(0.35, 1.15)
         rock_mesh.height = rock_mesh.radius * 1.25
         rock.mesh = rock_mesh
-        rock.position = center + side * sign * randf_range(9.0, 28.0) - Vector3.UP * 0.05
+        var rock_pos := center + side * sign * randf_range(9.0, 28.0)
+        rock.position = Vector3(rock_pos.x, -0.12, rock_pos.z)
         rock.scale = Vector3(1.5, 0.65, 1.0)
         rock.material_override = _material(Color(0.16, 0.17, 0.17))
         add_child(rock)
