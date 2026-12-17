@@ -280,41 +280,58 @@ func _build_guardrails(points: Array[Vector3]) -> void:
 
 func _add_guardrail_segment(a: Vector3, b: Vector3) -> void:
     var direction := b - a
+    var midpoint := (a + b) * 0.5 + Vector3.UP * 1.02
+    var body := StaticBody3D.new()
+    body.name = "GuardrailCollision"
+    body.position = midpoint
+    body.look_at(midpoint + direction, Vector3.UP)
+
     var rail := MeshInstance3D.new()
     var mesh := BoxMesh.new()
-    mesh.size = Vector3(0.16, 0.22, direction.length() + 0.10)
+    mesh.size = Vector3(0.24, 0.34, direction.length() + 0.12)
     rail.mesh = mesh
-    rail.position = (a + b) * 0.5 + Vector3.UP * 0.92
-    rail.look_at(b + Vector3.UP * 0.92, Vector3.UP)
-    rail.material_override = _material(Color(0.52, 0.56, 0.60))
-    add_child(rail)
+    rail.material_override = _material(Color(0.55, 0.60, 0.65))
+    body.add_child(rail)
+
+    var collision := CollisionShape3D.new()
+    var shape := BoxShape3D.new()
+    shape.size = Vector3(0.30, 0.62, direction.length() + 0.16)
+    collision.shape = shape
+    body.add_child(collision)
+    add_child(body)
 
 func _scatter_terrain() -> void:
     var palette := [Color(0.10, 0.16, 0.105), Color(0.15, 0.18, 0.12), Color(0.19, 0.17, 0.12), Color(0.12, 0.14, 0.13), Color(0.22, 0.20, 0.15)]
-    for i in range(100):
-        var z := randf_range(-125.0, 35.0)
-        var side := -1.0 if i % 2 == 0 else 1.0
-        var x := side * randf_range(12.0, 46.0)
+    for i in range(420):
+        var index := randi_range(0, track_points.size() - 1)
+        var center := track_points[index]
+        var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        var sign := -1.0 if i % 2 == 0 else 1.0
         var patch := MeshInstance3D.new()
         var patch_mesh := PlaneMesh.new()
-        var extent := randf_range(6.0, 16.0)
-        patch_mesh.size = Vector2(extent, extent * randf_range(0.8, 1.7))
+        var extent := randf_range(7.0, 24.0)
+        patch_mesh.size = Vector2(extent, extent * randf_range(0.8, 1.8))
         patch.mesh = patch_mesh
-        patch.position = Vector3(x, -0.64, z)
+        patch.position = center + side * sign * randf_range(12.0, 54.0) - Vector3.UP * 0.55
         patch.rotation.y = randf_range(0.0, TAU)
         var mat := _material(palette[randi() % palette.size()])
-        mat.roughness = randf_range(0.82, 1.0)
+        mat.roughness = randf_range(0.84, 1.0)
         patch.material_override = mat
         add_child(patch)
-    for i in range(85):
-        var z := randf_range(-122.0, 32.0)
-        var side := -1.0 if i % 2 == 0 else 1.0
+
+    for i in range(260):
+        var index := randi_range(0, track_points.size() - 1)
+        var center := track_points[index]
+        var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        var sign := -1.0 if i % 2 == 0 else 1.0
         var rock := MeshInstance3D.new()
         var rock_mesh := SphereMesh.new()
         rock_mesh.radius = randf_range(0.35, 1.15)
         rock_mesh.height = rock_mesh.radius * 1.25
         rock.mesh = rock_mesh
-        rock.position = Vector3(side * randf_range(8.0, 26.0), -0.12, z)
+        rock.position = center + side * sign * randf_range(9.0, 28.0) - Vector3.UP * 0.05
         rock.scale = Vector3(1.5, 0.65, 1.0)
         rock.material_override = _material(Color(0.16, 0.17, 0.17))
         add_child(rock)
@@ -346,15 +363,15 @@ func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> Arra
     return mesh
 
 func _add_road_collision_segment(a: Vector3, b: Vector3, width: float, height: float) -> void:
-    var midpoint := (a + b) * 0.5 + Vector3.UP * 0.02
+    var midpoint := (a + b) * 0.5 - Vector3.UP * (height * 0.5 - 0.12)
     var direction := b - a
     var body := StaticBody3D.new()
     body.name = "RoadCollisionSegment"
     body.position = midpoint
-    body.rotation.y = atan2(-direction.x, -direction.z)
+    body.look_at(midpoint + direction, Vector3.UP)
     var collision := CollisionShape3D.new()
     var box := BoxShape3D.new()
-    box.size = Vector3(width, height, direction.length() + 0.5)
+    box.size = Vector3(width, height, direction.length() + 0.18)
     collision.shape = box
     body.add_child(collision)
     add_child(body)
@@ -383,13 +400,19 @@ func _add_box(a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
 
 func _add_post(pos: Vector3, color: Color) -> void:
     var body := StaticBody3D.new()
-    body.position = pos + Vector3.UP * 0.45
+    body.name = "GuardrailPost"
+    body.position = pos + Vector3.UP * 0.48
     var mesh := MeshInstance3D.new()
     var box := BoxMesh.new()
-    box.size = Vector3(0.12, 0.9, 0.12)
+    box.size = Vector3(0.14, 0.96, 0.14)
     mesh.mesh = box
     mesh.material_override = _material(color)
     body.add_child(mesh)
+    var collision := CollisionShape3D.new()
+    var shape := BoxShape3D.new()
+    shape.size = Vector3(0.18, 0.98, 0.18)
+    collision.shape = shape
+    body.add_child(collision)
     add_child(body)
 
 func _add_tree(pos: Vector3) -> void:
