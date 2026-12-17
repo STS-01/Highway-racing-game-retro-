@@ -80,9 +80,11 @@ func _build_environment() -> void:
 
     var ground := MeshInstance3D.new()
     var plane := PlaneMesh.new()
-    plane.size = Vector2(500, 500)
+    # The course descends over many kilometres. A high, flat ground plane
+    # intersects the lower switchbacks and visually buries the road.
+    plane.size = Vector2(2400, 2400)
     ground.mesh = plane
-    ground.position.y = -0.7
+    ground.position.y = -55.0
     var ground_mat := StandardMaterial3D.new()
     ground_mat.albedo_color = Color(0.105, 0.125, 0.105)
     ground_mat.roughness = 0.94
@@ -93,10 +95,10 @@ func _build_environment() -> void:
     # A PlaneMesh is visual only; add a broad physical safety floor.
     var ground_body := StaticBody3D.new()
     ground_body.name = "SafetyGround"
-    ground_body.position = Vector3(0, -0.75, 0)
+    ground_body.position = Vector3(0, -55.5, 0)
     var ground_collision := CollisionShape3D.new()
     var ground_shape := BoxShape3D.new()
-    ground_shape.size = Vector3(500, 1.0, 500)
+    ground_shape.size = Vector3(2400, 1.0, 2400)
     ground_collision.shape = ground_shape
     ground_body.add_child(ground_collision)
     add_child(ground_body)
@@ -128,8 +130,10 @@ func _build_track() -> void:
                 elevation -= (traverse_length / float(traverse_steps)) * 0.0032
         if row < 8:
             # Semicircular hairpin joins the two parallel traverses tangentially.
+            # Match the incoming and outgoing tangents exactly:
+            # even rows arrive heading -Z and leave +Z; odd rows do the reverse.
             var angle_start := PI if row % 2 == 0 else 0.0
-            var angle_end := 0.0 if row % 2 == 0 else -PI
+            var angle_end := TAU if row % 2 == 0 else PI
             var turn_z := end_z
             for step in range(1, hairpin_steps + 1):
                 var t := float(step) / float(hairpin_steps)
@@ -208,7 +212,7 @@ func _build_track() -> void:
         var side := Vector3.UP.cross(tangent).normalized()
         var sign := -1.0 if i % 2 == 0 else 1.0
         var tree_pos := center + side * sign * randf_range(10.0, 34.0)
-        _add_tree(Vector3(tree_pos.x, -0.7, tree_pos.z))
+        _add_tree(Vector3(tree_pos.x, center.y - 0.7, tree_pos.z))
     for i in range(72):
         var center := track_points[min(i * 5, track_points.size() - 1)]
         var tangent := (track_points[min(i * 5 + 1, track_points.size() - 1)] - center).normalized()
@@ -461,41 +465,32 @@ func _add_guardrail_segment(a: Vector3, b: Vector3) -> void:
     add_child(body)
 
 func _scatter_terrain() -> void:
-    var palette := [Color(0.10, 0.16, 0.105), Color(0.15, 0.18, 0.12), Color(0.19, 0.17, 0.12), Color(0.12, 0.14, 0.13), Color(0.22, 0.20, 0.15)]
-    for i in range(420):
+    # Keep all scenery beside the road and relative to the local track height.
+    # The old large, flat PlaneMesh patches sat at a fixed Y and buried lower
+    # switchbacks as the route descended. Replace them with small terrain rocks.
+    var rock_palette := [
+        Color(0.10, 0.13, 0.12),
+        Color(0.15, 0.16, 0.15),
+        Color(0.20, 0.18, 0.14),
+        Color(0.12, 0.15, 0.18)
+    ]
+    for i in range(520):
         var index := randi_range(0, track_points.size() - 1)
-        var center := track_points[index]
+        var center: Vector3 = track_points[index]
         var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
         var side := Vector3.UP.cross(tangent).normalized()
         var sign := -1.0 if i % 2 == 0 else 1.0
-        var patch := MeshInstance3D.new()
-        var patch_mesh := PlaneMesh.new()
-        var extent := randf_range(7.0, 24.0)
-        patch_mesh.size = Vector2(extent, extent * randf_range(0.8, 1.8))
-        patch.mesh = patch_mesh
-        var patch_pos := center + side * sign * randf_range(12.0, 54.0)
-        patch.position = Vector3(patch_pos.x, -0.64, patch_pos.z)
-        patch.rotation.y = randf_range(0.0, TAU)
-        var mat := _material(palette[randi() % palette.size()])
-        mat.roughness = randf_range(0.84, 1.0)
-        patch.material_override = mat
-        add_child(patch)
-
-    for i in range(260):
-        var index := randi_range(0, track_points.size() - 1)
-        var center := track_points[index]
-        var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
-        var side := Vector3.UP.cross(tangent).normalized()
-        var sign := -1.0 if i % 2 == 0 else 1.0
+        var distance := randf_range(8.5, 34.0)
+        var rock_pos := center + side * sign * distance
         var rock := MeshInstance3D.new()
         var rock_mesh := SphereMesh.new()
-        rock_mesh.radius = randf_range(0.35, 1.15)
-        rock_mesh.height = rock_mesh.radius * 1.25
+        rock_mesh.radius = randf_range(0.7, 2.8)
+        rock_mesh.height = rock_mesh.radius * randf_range(0.65, 1.25)
         rock.mesh = rock_mesh
-        var rock_pos := center + side * sign * randf_range(9.0, 28.0)
-        rock.position = Vector3(rock_pos.x, -0.12, rock_pos.z)
-        rock.scale = Vector3(1.5, 0.65, 1.0)
-        rock.material_override = _material(Color(0.16, 0.17, 0.17))
+        rock.position = Vector3(rock_pos.x, center.y - rock_mesh.radius * 0.42, rock_pos.z)
+        rock.scale = Vector3(randf_range(1.4, 3.2), 0.65, randf_range(1.0, 2.0))
+        rock.rotation.y = randf_range(0.0, TAU)
+        rock.material_override = _material(rock_palette[randi() % rock_palette.size()])
         add_child(rock)
 
 func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> ArrayMesh:
@@ -631,7 +626,7 @@ func _build_player() -> void:
     # A tiny lift lets the suspension settle onto the road on the first physics tick.
     var spawn_index := mini(2, maxi(track_points.size() - 2, 0))
     var start_point := track_points[spawn_index] if not track_points.is_empty() else Vector3.ZERO
-    player.position = start_point + Vector3.UP * 0.035
+    player.position = start_point + Vector3.UP * 0.13
     if track_points.size() > 1:
         var start_tangent := (track_points[spawn_index + 1] - track_points[spawn_index]).normalized()
         player.rotation.y = atan2(-start_tangent.x, -start_tangent.z)
