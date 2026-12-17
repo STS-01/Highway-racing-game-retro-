@@ -105,16 +105,48 @@ func _build_car_visual() -> void:
     body_mesh.size = Vector3(1.85, 0.55, 3.75)
     body.mesh = body_mesh
     body.position.y = 0.55
-    body.material_override = _mat(Color(0.82, 0.82, 0.76))
+    body.material_override = _mat(Color(0.88, 0.86, 0.78))
     car_visual.add_child(body)
+
+    var hood := MeshInstance3D.new()
+    var hood_mesh := BoxMesh.new()
+    hood_mesh.size = Vector3(1.72, 0.22, 1.05)
+    hood.mesh = hood_mesh
+    hood.position = Vector3(0, 0.82, -1.18)
+    hood.material_override = _mat(Color(0.92, 0.90, 0.82))
+    car_visual.add_child(hood)
+
+    var rear_deck := MeshInstance3D.new()
+    var deck_mesh := BoxMesh.new()
+    deck_mesh.size = Vector3(1.72, 0.20, 0.62)
+    rear_deck.mesh = deck_mesh
+    rear_deck.position = Vector3(0, 0.82, 1.48)
+    rear_deck.material_override = _mat(Color(0.82, 0.80, 0.72))
+    car_visual.add_child(rear_deck)
 
     var cabin := MeshInstance3D.new()
     var cabin_mesh := BoxMesh.new()
     cabin_mesh.size = Vector3(1.45, 0.58, 1.75)
     cabin.mesh = cabin_mesh
     cabin.position = Vector3(0, 1.05, 0.15)
-    cabin.material_override = _mat(Color(0.12, 0.17, 0.2))
+    cabin.material_override = _mat(Color(0.035, 0.075, 0.11))
     car_visual.add_child(cabin)
+
+    var windshield := MeshInstance3D.new()
+    var glass_mesh := BoxMesh.new()
+    glass_mesh.size = Vector3(1.32, 0.40, 0.055)
+    windshield.mesh = glass_mesh
+    windshield.position = Vector3(0, 1.08, -0.76)
+    windshield.rotation.x = deg_to_rad(-18)
+    windshield.material_override = _mat(Color(0.12, 0.20, 0.25))
+    car_visual.add_child(windshield)
+
+    var rear_glass := MeshInstance3D.new()
+    rear_glass.mesh = glass_mesh
+    rear_glass.position = Vector3(0, 1.08, 1.02)
+    rear_glass.rotation.x = deg_to_rad(18)
+    rear_glass.material_override = _mat(Color(0.10, 0.16, 0.21))
+    car_visual.add_child(rear_glass)
 
     for x in [-0.95, 0.95]:
         for z in [-1.25, 1.25]:
@@ -126,8 +158,19 @@ func _build_car_visual() -> void:
             wheel.mesh = wheel_mesh
             wheel.rotation.z = PI / 2.0
             wheel.position = Vector3(x, 0.38, z)
-            wheel.material_override = _mat(Color(0.025, 0.025, 0.03))
+            wheel.material_override = _mat(Color(0.012, 0.012, 0.016))
             car_visual.add_child(wheel)
+
+            var hub := MeshInstance3D.new()
+            var hub_mesh := CylinderMesh.new()
+            hub_mesh.top_radius = 0.16
+            hub_mesh.bottom_radius = 0.16
+            hub_mesh.height = 0.235
+            hub.mesh = hub_mesh
+            hub.rotation.z = PI / 2.0
+            hub.position = Vector3(x * 1.01, 0.38, z)
+            hub.material_override = _mat(Color(0.62, 0.62, 0.58))
+            car_visual.add_child(hub)
 
     for x in [-0.58, 0.58]:
         var lamp := MeshInstance3D.new()
