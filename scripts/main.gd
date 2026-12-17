@@ -203,6 +203,7 @@ func _build_track() -> void:
     # Finish gantry / line at the far end of the route.
     finish_position = track_points[track_points.size() - 1]
     _add_finish_line(finish_position)
+    _add_start_line(track_points[0])
 
     # Japanese mountain-pass details distributed along the extended route.
     for i in range(240):
@@ -294,6 +295,24 @@ void fragment() {
     var material := ShaderMaterial.new()
     material.shader = shader
     return material
+
+func _add_start_line(pos: Vector3) -> void:
+    # High-contrast checker strip across the full road width.
+    var start_root := Node3D.new()
+    start_root.name = "StartLine"
+    start_root.position = pos + Vector3.UP * 0.145
+    if track_points.size() > 1:
+        var tangent := (track_points[1] - track_points[0]).normalized()
+        start_root.look_at(start_root.position + tangent, Vector3.UP)
+    add_child(start_root)
+    for tile_index in range(16):
+        var tile := MeshInstance3D.new()
+        var tile_mesh := BoxMesh.new()
+        tile_mesh.size = Vector3(0.5, 0.025, 0.48)
+        tile.mesh = tile_mesh
+        tile.position = Vector3(-3.75 + float(tile_index) * 0.5, 0.0, 0.0)
+        tile.material_override = _material(Color(0.92, 0.92, 0.88) if tile_index % 2 == 0 else Color(0.055, 0.06, 0.07))
+        start_root.add_child(tile)
 
 func _add_finish_line(pos: Vector3) -> void:
     var marker := MeshInstance3D.new()
