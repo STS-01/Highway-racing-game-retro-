@@ -15,7 +15,7 @@ extends CharacterBody3D
 const EXTERIOR_LAYER := 2
 var camera_mode := 0
 var cameras: Array[Camera3D] = []
-@export_range(0.0, 1.0) var guardrail_friction := 0.35
+@export_range(0.0, 1.0) var guardrail_friction := 0.12
 var slope_rig: Node3D
 var car_visual: Node3D
 var current_drift_angle := 0.0
@@ -24,6 +24,11 @@ var camera_pitch := 0.0
 var mouse_sensitivity := 0.003
 var mouse_look_active := false
 var wheel_nodes: Array[Node3D] = []
+var wheel_mounts: Array[Node3D] = []
+var wheel_rest: Array[Vector3] = []
+var body_spring := Vector3.ZERO
+var body_spring_velocity := Vector3.ZERO
+var previous_forward_speed := 0.0
 var steering_wheel: Node3D
 var smoke_particles: GPUParticles3D
 var headlight_lights: Array[SpotLight3D] = []
@@ -33,7 +38,6 @@ var headlights_on := true
 var radio_player: AudioStreamPlayer
 var radio_is_on := false
 var skid_timer := 0.0
-var suspension_phase := 0.0
 
 func _ready() -> void:
     floor_snap_length = 0.5
@@ -113,14 +117,7 @@ func _physics_process(delta: float) -> void:
     _apply_guardrail_friction(incoming_velocity, delta)
     _align_to_floor(delta)
 
-    if car_visual:
-        var visual_slip := clampf(current_drift_angle / 45.0, -1.0, 1.0)
-        car_visual.rotation.z = lerpf(car_visual.rotation.z, -steer * 0.045 - visual_slip * 0.12, 4.0 * delta)
-        car_visual.rotation.x = lerpf(car_visual.rotation.x, clampf(-throttle * 0.035 + brake * 0.07, -0.08, 0.08), 3.0 * delta)
-        suspension_phase += speed_before * delta * 0.12
-        car_visual.position.y = 0.015 * sin(suspension_phase) * clampf(speed_before / 12.0, 0.0, 1.0)
-    for wheel in wheel_nodes:
-        wheel.rotate_x(longitudinal_speed * delta / 0.39)
+    _update_suspension(delta, steer, longitudinal_speed)
     if steering_wheel:
         steering_wheel.rotation.z = lerpf(steering_wheel.rotation.z, -steer * 0.62, 8.0 * delta)
     if smoke_particles:
@@ -146,14 +143,53 @@ func _apply_guardrail_friction(incoming: Vector3, delta: float) -> void:
         var normal := Vector3(hit.get_normal().x, 0.0, hit.get_normal().z).normalized()
         if normal.is_zero_approx():
             continue
-        var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+        var horizontal := Vector3(incoming.x, 0.0, incoming.z)
         var tangent := horizontal.slide(normal)
-        var impact := maxf(0.0, -incoming.dot(normal))
-        var loss := guardrail_friction * (impact + gravity * delta)
+        var impact := maxf(0.0, -horizontal.dot(normal))
+        # Preserve along-rail momentum. Limit the scrape loss at impact so
+        # a shallow touch cannot consume the car's forward speed.
+        var loss := guardrail_friction * minf(impact, tangent.length() * 0.2)
+        loss += guardrail_friction * 6.0 * delta
         tangent = tangent.move_toward(Vector3.ZERO, loss)
         velocity.x = tangent.x
         velocity.z = tangent.z
         break
+
+func _update_suspension(delta: float, steer: float, forward_speed: float) -> void:
+    # Each wheel samples the road independently of the sprung body.
+    var space := get_world_3d().direct_space_state
+    var excluded: Array[RID] = [get_rid()]
+    var average_compression := 0.0
+    for i in range(wheel_mounts.size()):
+        var rest := wheel_rest[i]
+        var ray := PhysicsRayQueryParameters3D.create(
+            slope_rig.to_global(rest + Vector3.UP * 0.5),
+            slope_rig.to_global(rest - Vector3.UP * 1.0)
+        )
+        ray.exclude = excluded
+        var hit := space.intersect_ray(ray)
+        var center_y := rest.y - 0.30
+        if not hit.is_empty():
+            var ground_local := slope_rig.to_local(hit.position)
+            center_y = clampf(ground_local.y + 0.39, rest.y - 0.30, rest.y + 0.22)
+        wheel_mounts[i].position.y = center_y
+        average_compression += center_y - rest.y
+        wheel_mounts[i].rotation.y = -steer * 0.42 if rest.z < 0.0 else 0.0
+        wheel_nodes[i].rotate_x(-forward_speed * delta / 0.39)
+    if not car_visual:
+        return
+    var acceleration_now := clampf((forward_speed - previous_forward_speed) / maxf(delta, 0.001), -20.0, 20.0)
+    previous_forward_speed = forward_speed
+    # Positive X pitch raises the nose of this -Z-facing car.
+    var pitch := clampf(acceleration_now * 0.0025, -0.065, 0.05)
+    var roll := clampf(-steer * absf(forward_speed) / 35.0 * 0.055, -0.075, 0.075)
+    var heave := clampf(average_compression / maxf(1.0, float(wheel_mounts.size())) * 0.35, -0.05, 0.05)
+    var target := Vector3(pitch, heave, roll)
+    body_spring_velocity += ((target - body_spring) * 70.0 - body_spring_velocity * 13.0) * delta
+    body_spring += body_spring_velocity * delta
+    car_visual.rotation = Vector3(body_spring.x, 0.0, body_spring.z)
+    var pivot := Vector3(0.0, 0.55, 0.0)
+    car_visual.position = pivot - car_visual.basis * pivot + Vector3.UP * body_spring.y
 
 func get_speed_kmh() -> float:
     return Vector2(velocity.x, velocity.z).length() * 3.6
@@ -288,12 +324,17 @@ func _build_car_visual() -> void:
         headlight_lights.append(headlight)
         pivot.rotation.x = deg_to_rad(-34.0)
 
-    # Animated low-poly wheel assemblies.
+    # Wheel mounts follow the road; the body springs move independently.
     for side in [-1.0, 1.0]:
         for z in [-1.22, 1.22]:
+            var mount := Node3D.new()
+            var rest := Vector3(side * 0.91, 0.39, z)
+            mount.position = rest
+            slope_rig.add_child(mount)
+            wheel_mounts.append(mount)
+            wheel_rest.append(rest)
             var wheel_root := Node3D.new()
-            wheel_root.position = Vector3(side * 0.91, 0.38, z)
-            car_visual.add_child(wheel_root)
+            mount.add_child(wheel_root)
             wheel_nodes.append(wheel_root)
             _add_cylinder(wheel_root, 0.39, 0.24, 12, black, Vector3.ZERO)
             _add_cylinder(wheel_root, 0.23, 0.255, 8, _mat(Color(0.58, 0.58, 0.54)), Vector3(side * 0.13, 0, 0))
