@@ -83,7 +83,7 @@ func _build_environment() -> void:
     # intersects the lower switchbacks and visually buries the road.
     plane.size = Vector2(2400, 2400)
     ground.mesh = plane
-    ground.position.y = -55.0
+    ground.position.y = -120.0
     var ground_mat := StandardMaterial3D.new()
     ground_mat.albedo_color = Color(0.105, 0.125, 0.105)
     ground_mat.roughness = 0.94
