@@ -1,6 +1,6 @@
 extends CharacterBody3D
 ## Custom arcade vehicle controller using world momentum + local tire grip.
-## Steering and tire forces are limited by speed and available grip.
+## Speed-sensitive steering with tire saturation and controllable slip.
 
 @export var acceleration := 20.0
 @export var reverse_acceleration := 9.0
@@ -10,7 +10,8 @@ extends CharacterBody3D
 @export var max_steering_angle := 0.68
 @export var steering_response := 7.0
 @export var max_lateral_acceleration := 13.5
-@export var normal_lateral_grip := 18.0
+@export var normal_lateral_grip := 10.0
+@export var max_slip_degrees := 32.0
 @export var gravity := 24.0
 
 const EXTERIOR_LAYER := 2
@@ -86,20 +87,21 @@ func _physics_process(delta: float) -> void:
     var speed := absf(longitudinal_speed)
     var wheel_angle := steering_input * max_steering_angle
     var requested_yaw := -longitudinal_speed / 2.44 * tan(wheel_angle)
-    var yaw_limit := max_lateral_acceleration / maxf(speed, 1.0) * 1.04
+    var yaw_limit := max_lateral_acceleration / maxf(speed, 1.0) * 1.35
     var yaw_rate := clampf(requested_yaw, -yaw_limit, yaw_limit)
     rotation.y += yaw_rate * delta
 
     var new_local_velocity := global_transform.basis.inverse() * world_momentum
 
-    # Tire grip pulls lateral velocity toward zero. Handbrake lowers that grip,
-    # letting the car rotate around its existing momentum; countersteer controls recovery.
-    var lateral_grip := minf(normal_lateral_grip, max_lateral_acceleration * 0.90)
-    var slip_recovery := clampf(absf(new_local_velocity.x) / maxf(speed, 1.0) - 0.14, 0.0, 1.0) * 18.0
+    # At speed, tire grip can saturate during a sharp turn. Keep more
+    # recovery at low speed so parking and gentle turns remain stable.
+    var speed_grip := lerpf(18.0, normal_lateral_grip, smoothstep(5.0, 20.0, speed))
+    var lateral_grip := minf(speed_grip, max_lateral_acceleration)
+    var slip_recovery := clampf(absf(new_local_velocity.x) / maxf(speed, 1.0) - 0.50, 0.0, 1.0) * 12.0
     new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, (lateral_grip + slip_recovery) * delta)
 
     # Limit extreme sideways motion in this arcade handling model.
-    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(15.0))
+    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(max_slip_degrees))
     new_local_velocity.x = clampf(new_local_velocity.x, -slip_limit, slip_limit)
 
     current_drift_angle = rad_to_deg(atan2(
@@ -108,7 +110,7 @@ func _physics_process(delta: float) -> void:
     ))
 
     var updated_world_velocity := global_transform.basis * new_local_velocity
-    # Enforce a hard 150 km/h cap on total horizontal speed, including drift.
+    # Cap total horizontal speed, including drift.
     var horizontal_speed := Vector2(updated_world_velocity.x, updated_world_velocity.z).length()
     if horizontal_speed > max_speed:
         updated_world_velocity.x = updated_world_velocity.x / horizontal_speed * max_speed
