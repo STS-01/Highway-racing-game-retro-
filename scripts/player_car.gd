@@ -4,7 +4,7 @@ extends CharacterBody3D
 
 @export var acceleration := 20.0
 @export var reverse_acceleration := 9.0
-@export var max_speed := 42.0
+@export var max_speed := 150.0 / 3.6
 @export var brake_strength := 28.0
 @export var rolling_drag := 1.8
 @export var steering_rate := 1.35
@@ -88,6 +88,11 @@ func _physics_process(delta: float) -> void:
     ))
 
     var updated_world_velocity := global_transform.basis * new_local_velocity
+    # Enforce a hard 150 km/h cap on total horizontal speed, including drift.
+    var horizontal_speed := Vector2(updated_world_velocity.x, updated_world_velocity.z).length()
+    if horizontal_speed > max_speed:
+        updated_world_velocity.x = updated_world_velocity.x / horizontal_speed * max_speed
+        updated_world_velocity.z = updated_world_velocity.z / horizontal_speed * max_speed
     velocity.x = updated_world_velocity.x
     velocity.z = updated_world_velocity.z
 

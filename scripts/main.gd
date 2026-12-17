@@ -83,7 +83,7 @@ func _build_environment() -> void:
     # intersects the lower switchbacks and visually buries the road.
     plane.size = Vector2(2400, 2400)
     ground.mesh = plane
-    ground.position.y = -55.0
+    ground.position.y = -120.0
     var ground_mat := StandardMaterial3D.new()
     ground_mat.albedo_color = Color(0.105, 0.125, 0.105)
     ground_mat.roughness = 0.94
@@ -94,7 +94,7 @@ func _build_environment() -> void:
     # A PlaneMesh is visual only; add a broad physical safety floor.
     var ground_body := StaticBody3D.new()
     ground_body.name = "SafetyGround"
-    ground_body.position = Vector3(0, -55.5, 0)
+    ground_body.position = Vector3(0, -120.5, 0)
     var ground_collision := CollisionShape3D.new()
     var ground_shape := BoxShape3D.new()
     ground_shape.size = Vector3(2400, 1.0, 2400)
@@ -212,7 +212,7 @@ func _build_track() -> void:
         var side := Vector3.UP.cross(tangent).normalized()
         var sign := -1.0 if i % 2 == 0 else 1.0
         var tree_pos := center + side * sign * randf_range(10.0, 34.0)
-        _add_tree(Vector3(tree_pos.x, center.y - 0.7, tree_pos.z))
+        _add_tree(Vector3(tree_pos.x, center.y, tree_pos.z))
     for i in range(72):
         var center := track_points[min(i * 5, track_points.size() - 1)]
         var tangent := (track_points[min(i * 5 + 1, track_points.size() - 1)] - center).normalized()
@@ -268,7 +268,7 @@ func _make_asphalt_material() -> ShaderMaterial:
     var shader := Shader.new()
     shader.code = """
 shader_type spatial;
-render_mode diffuse_burley, specular_schlick_ggx;
+render_mode unshaded, cull_disabled;
 varying vec3 world_position;
 float hash21(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -282,13 +282,15 @@ void fragment() {
     float patch = hash21(floor(p * 0.42));
     float variation = smoothstep(0.25, 0.85, patch) * 0.055;
     float crack_line = smoothstep(0.985, 1.0, hash21(floor(p * vec2(0.18, 1.7)))) * 0.10;
-    float tone = 0.115 + grain + variation - crack_line;
+    // Lift the asphalt base value so it reads clearly against the dark
+    // mountain terrain, especially in the night/rain lighting setup.
+    float tone = 0.24 + grain + variation - crack_line;
     float puddle_noise = hash21(floor(p * 0.16));
     float puddle = smoothstep(0.58, 0.82, puddle_noise);
-    ALBEDO = vec3(tone * 0.92, tone, tone * 1.10) * mix(1.0, 0.78, puddle);
-    ROUGHNESS = mix(0.42, 0.10, puddle) + grain * 0.45;
-    METALLIC = 0.12;
-    SPECULAR = 0.82;
+    // Wet patches remain reflective, but no longer darken the whole road.
+    ALBEDO = vec3(tone * 0.88, tone * 0.94, tone) * mix(1.0, 0.94, puddle);
+    ROUGHNESS = 1.0;
+    METALLIC = 0.0;
 }
 """
     var material := ShaderMaterial.new()
@@ -494,7 +496,7 @@ func _scatter_terrain() -> void:
         Color(0.20, 0.18, 0.14),
         Color(0.12, 0.15, 0.18)
     ]
-    for i in range(520):
+    for i in range(180):
         var index := randi_range(0, track_points.size() - 1)
         var center: Vector3 = track_points[index]
         var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
@@ -507,7 +509,8 @@ func _scatter_terrain() -> void:
         rock_mesh.radius = randf_range(0.7, 2.8)
         rock_mesh.height = rock_mesh.radius * randf_range(0.65, 1.25)
         rock.mesh = rock_mesh
-        rock.position = Vector3(rock_pos.x, center.y - rock_mesh.radius * 0.42, rock_pos.z)
+        # Keep the rocks visibly above the local roadside surface instead of burying them.
+        rock.position = Vector3(rock_pos.x, center.y + rock_mesh.radius * 0.18, rock_pos.z)
         rock.scale = Vector3(randf_range(1.4, 3.2), 0.65, randf_range(1.0, 2.0))
         rock.rotation.y = randf_range(0.0, TAU)
         rock.material_override = _material(rock_palette[randi() % rock_palette.size()])
