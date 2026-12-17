@@ -12,6 +12,7 @@ extends CharacterBody3D
 @export var handbrake_lateral_grip := 2.6
 @export var gravity := 24.0
 
+const EXTERIOR_LAYER := 2
 var camera_mode := 0
 var cameras: Array[Camera3D] = []
 var car_visual: Node3D
@@ -180,8 +181,11 @@ func _build_car_visual() -> void:
     _add_part(Vector3(1.82, 0.20, 0.16), Vector3(0, 0.34, 1.91), trim)
 
     # Raised cabin with sloped front and rear glass.
-    _add_part(Vector3(1.48, 0.48, 1.48), Vector3(0, 1.02, 0.05), ivory)
-    _add_part(Vector3(1.34, 0.37, 0.055), Vector3(0, 1.12, -0.77), glass, Vector3(deg_to_rad(-25), 0, 0))
+    # Exclude the solid cabin and tinted windshield from the driver's view.
+    var cabin := _add_part(Vector3(1.48, 0.48, 1.48), Vector3(0, 1.02, 0.05), ivory)
+    var windshield := _add_part(Vector3(1.34, 0.37, 0.055), Vector3(0, 1.12, -0.77), glass, Vector3(deg_to_rad(-25), 0, 0))
+    cabin.layers = EXTERIOR_LAYER
+    windshield.layers = EXTERIOR_LAYER
     _add_part(Vector3(1.30, 0.38, 0.055), Vector3(0, 1.12, 0.92), glass, Vector3(deg_to_rad(25), 0, 0))
     _add_part(Vector3(0.055, 0.38, 1.42), Vector3(-0.72, 1.12, 0.05), black)
     _add_part(Vector3(0.055, 0.38, 1.42), Vector3(0.72, 1.12, 0.05), black)
@@ -358,7 +362,7 @@ func _update_skid_marks(delta: float, active: bool) -> void:
         scene.add_child(mark)
         get_tree().create_timer(18.0).timeout.connect(mark.queue_free)
 
-func _add_part(size: Vector3, pos: Vector3, material: Material, rot: Vector3 = Vector3.ZERO) -> void:
+func _add_part(size: Vector3, pos: Vector3, material: Material, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
     var part := MeshInstance3D.new()
     var mesh := BoxMesh.new()
     mesh.size = size
@@ -367,6 +371,7 @@ func _add_part(size: Vector3, pos: Vector3, material: Material, rot: Vector3 = V
     part.rotation = rot
     part.material_override = material
     car_visual.add_child(part)
+    return part
 
 func _build_cameras() -> void:
     camera_pivot = Node3D.new()
@@ -382,7 +387,10 @@ func _build_cameras() -> void:
 
     cameras.append(_make_camera("Hood", Vector3(0, 1.35, -1.05), Vector3(0, 1.1, -14)))
     cameras.append(_make_camera("Bumper", Vector3(0, 0.62, -1.92), Vector3(0, 0.6, -14)))
-    cameras.append(_make_camera("Cockpit", Vector3(0, 1.28, 0.10), Vector3(0, 1.15, -14)))
+    var cockpit := _make_camera("Cockpit", Vector3(-0.06, 1.25, 0.08), Vector3(-0.06, -0.55, -14))
+    cockpit.fov = 52.0
+    cockpit.cull_mask &= ~EXTERIOR_LAYER
+    cameras.append(cockpit)
     _activate_camera()
 
 func _make_camera(camera_name: String, pos: Vector3, target: Vector3) -> Camera3D:
