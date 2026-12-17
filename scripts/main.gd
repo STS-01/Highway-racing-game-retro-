@@ -64,6 +64,17 @@ func _build_environment() -> void:
     ground.material_override = ground_mat
     add_child(ground)
 
+    # A PlaneMesh is visual only; add a broad physical safety floor.
+    var ground_body := StaticBody3D.new()
+    ground_body.name = "SafetyGround"
+    ground_body.position = Vector3(0, -0.75, 0)
+    var ground_collision := CollisionShape3D.new()
+    var ground_shape := BoxShape3D.new()
+    ground_shape.size = Vector3(500, 1.0, 500)
+    ground_collision.shape = ground_shape
+    ground_body.add_child(ground_collision)
+    add_child(ground_body)
+
 func _build_track() -> void:
     var points: Array[Vector3] = [
         Vector3(0, 0, 16), Vector3(0, 0, 5), Vector3(2, 0, -7),
@@ -80,13 +91,9 @@ func _build_track() -> void:
     road.material_override = road_mat
     add_child(road)
 
-    var collision := StaticBody3D.new()
-    var shape := CollisionShape3D.new()
-    var concave := ConcavePolygonShape3D.new()
-    concave.set_faces(road_mesh.get_faces())
-    shape.shape = concave
-    collision.add_child(shape)
-    add_child(collision)
+    # Box colliders give this smooth prototype road reliable floor contact.
+    for i in range(points.size() - 1):
+        _add_road_collision_segment(points[i], points[i + 1], 8.0, 0.35)
 
     for i in range(points.size() - 1):
         var a := points[i]
@@ -135,6 +142,20 @@ func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> Arra
     var mesh := ArrayMesh.new()
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
     return mesh
+
+func _add_road_collision_segment(a: Vector3, b: Vector3, width: float, height: float) -> void:
+    var midpoint := (a + b) * 0.5 + Vector3.UP * 0.02
+    var direction := b - a
+    var body := StaticBody3D.new()
+    body.name = "RoadCollisionSegment"
+    body.position = midpoint
+    body.rotation.y = atan2(-direction.x, -direction.z)
+    var collision := CollisionShape3D.new()
+    var box := BoxShape3D.new()
+    box.size = Vector3(width, height, direction.length() + 0.5)
+    collision.shape = box
+    body.add_child(collision)
+    add_child(body)
 
 func _add_box(a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
     var length := a.distance_to(b)
@@ -186,7 +207,7 @@ func _material(color: Color) -> StandardMaterial3D:
 func _build_player() -> void:
     player = CharacterBody3D.new()
     player.set_script(CAR_SCRIPT)
-    player.position = Vector3(0, 0.65, 11)
+    player.position = Vector3(0, 1.0, 11)
     add_child(player)
 
 func _build_hud() -> void:
