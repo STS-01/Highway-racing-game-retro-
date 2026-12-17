@@ -416,13 +416,14 @@ func _build_guardrails(points: Array[Vector3]) -> void:
             var body := StaticBody3D.new()
             body.name = "GuardrailCollision"
             body.position = midpoint
+            # Add to the active SceneTree before calling look_at().
+            add_child(body)
             body.look_at(midpoint + direction, Vector3.UP)
             var collision := CollisionShape3D.new()
             var shape := BoxShape3D.new()
             shape.size = Vector3(0.34, 0.62, direction.length() + 0.42)
             collision.shape = shape
             body.add_child(collision)
-            add_child(body)
 
         for i in range(0, rail_path.size(), 5):
             _add_post(rail_path[i] - Vector3.UP * 0.98, Color(0.43, 0.46, 0.49))
