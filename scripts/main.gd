@@ -350,8 +350,9 @@ func _add_roadside_post(parent: Node3D, pos: Vector3, height: float) -> void:
 func _add_japanese_road_sign(pos: Vector3, tangent: Vector3, index: int) -> void:
     var sign_root := Node3D.new()
     sign_root.position = pos
-    sign_root.look_at(pos + tangent, Vector3.UP)
     add_child(sign_root)
+    # look_at() requires the node to be inside the SceneTree.
+    sign_root.look_at(pos + tangent, Vector3.UP)
     var pole := MeshInstance3D.new()
     var pole_mesh := CylinderMesh.new()
     pole_mesh.top_radius = 0.045
