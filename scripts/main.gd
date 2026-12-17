@@ -5,6 +5,8 @@ var hud: CanvasLayer
 var timer := 900.0
 var race_started := false
 var player: CharacterBody3D
+var track_points: Array[Vector3] = []
+var finish_position := Vector3.ZERO
 
 func _ready() -> void:
     _build_environment()
@@ -19,6 +21,8 @@ func _process(delta: float) -> void:
         _update_timer()
         if timer <= 0.0:
             _finish_race("TIME LIMIT")
+        elif is_instance_valid(player) and player.global_position.distance_to(finish_position) < 7.0:
+            _finish_race("FINISH // RUN COMPLETE")
 
 func _update_vehicle_telemetry() -> void:
     if not is_instance_valid(player) or hud == null:
@@ -93,53 +97,156 @@ func _build_environment() -> void:
     add_child(ground_body)
 
 func _build_track() -> void:
-    var points: Array[Vector3] = [
-        Vector3(0, 0, 16), Vector3(0, 0, 5), Vector3(2, 0, -7),
-        Vector3(8, 0, -18), Vector3(12, 0, -30), Vector3(7, 0, -42),
-        Vector3(-3, 0, -53), Vector3(-10, 0, -65), Vector3(-8, 0, -78),
-        Vector3(0, 0, -90), Vector3(9, 0, -102), Vector3(11, 0, -116)
-    ]
-    var road_mesh := _make_ribbon(points, 8.0, 0.12)
+    # Long touge route: procedural control points are smoothed with Catmull-Rom.
+    # At normal driving pace this is a multi-minute course, with a hard 15:00 limit.
+    var anchors: Array[Vector3] = []
+    for i in range(73):
+        var t := float(i)
+        var x := sin(t * 0.43) * 17.0 + sin(t * 0.17) * 9.0 + sin(t * 0.91) * 3.0
+        var y := sin(t * 0.19) * 1.6 + sin(t * 0.51) * 0.45
+        var z := 16.0 - t * 108.0
+        anchors.append(Vector3(x, y, z))
+    track_points = _smooth_path(anchors, 5)
+
     var road := MeshInstance3D.new()
-    road.mesh = road_mesh
-    var road_mat := StandardMaterial3D.new()
-    road_mat.albedo_color = Color(0.22, 0.24, 0.27)
-    road_mat.roughness = 0.95
-    road_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-    road_mat.metallic = 0.0
-    road_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-    road.material_override = road_mat
+    road.name = "ContinuousTougeAsphalt"
+    road.mesh = _make_ribbon(track_points, 8.0, 0.12)
+    road.material_override = _make_asphalt_material()
     add_child(road)
 
-    # Box colliders give this smooth prototype road reliable floor contact.
-    for i in range(points.size() - 1):
-        _add_road_collision_segment(points[i], points[i + 1], 8.0, 0.35)
+    # Each short road section has a matching physical deck. Short sections follow
+    # the smoothed centerline closely, avoiding the gaps between old long boxes.
+    for i in range(track_points.size() - 1):
+        _add_road_collision_segment(track_points[i], track_points[i + 1], 8.0, 0.34)
+        var a := track_points[i]
+        var b := track_points[i + 1]
+        var tangent := (b - a).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        _add_road_paint_segment(a + side * 3.78 + Vector3.UP * 0.205, b + side * 3.78 + Vector3.UP * 0.205, 0.11, Color(0.76, 0.79, 0.78))
+        _add_road_paint_segment(a - side * 3.78 + Vector3.UP * 0.205, b - side * 3.78 + Vector3.UP * 0.205, 0.11, Color(0.76, 0.79, 0.78))
+        if i % 5 == 0:
+            _add_road_paint_segment(a.lerp(b, 0.12) + Vector3.UP * 0.207, a.lerp(b, 0.42) + Vector3.UP * 0.207, 0.09, Color(0.88, 0.68, 0.24))
 
-    for i in range(points.size() - 1):
-        var a := points[i]
-        var b := points[i + 1]
-        var direction := (b - a).normalized()
-        var side := Vector3.UP.cross(direction).normalized()
-        # Paint edge lines onto the road surface instead of using floating box rails.
-        _add_road_paint_segment(a + side * 3.72 + Vector3.UP * 0.205, b + side * 3.72 + Vector3.UP * 0.205, 0.12, Color(0.78, 0.78, 0.72))
-        _add_road_paint_segment(a - side * 3.72 + Vector3.UP * 0.205, b - side * 3.72 + Vector3.UP * 0.205, 0.12, Color(0.78, 0.78, 0.72))
-        if i % 2 == 0:
-            _add_road_paint_segment(a.lerp(b, 0.12) + Vector3.UP * 0.205, a.lerp(b, 0.42) + Vector3.UP * 0.205, 0.10, Color(0.82, 0.70, 0.30))
-
-    for i in range(35):
-        var z := 10.0 - float(i) * 3.6
-        var x := 16.0 + sin(float(i) * 1.7) * 5.0
-        _add_tree(Vector3(x, 0, z))
-        _add_tree(Vector3(-17.0 + cos(float(i) * 1.3) * 5.0, 0, z - 8.0))
-
-    # Layered low-poly mountain ridges frame the pass.
-    for i in range(15):
-        var z := 22.0 - float(i) * 10.5
-        _add_mountain(Vector3(-48.0 - sin(i * 0.7) * 8.0, -1.0, z), 18.0 + float(i % 4) * 5.0, 28.0 + float(i % 3) * 8.0)
-        _add_mountain(Vector3(49.0 + cos(i * 0.8) * 7.0, -1.0, z - 5.0), 20.0 + float(i % 5) * 4.0, 32.0 + float(i % 4) * 7.0)
-
-    _build_guardrails(points)
+    _build_guardrails(track_points)
     _scatter_terrain()
+
+    # Finish gantry / line at the far end of the route.
+    finish_position = track_points[track_points.size() - 1]
+    _add_finish_line(finish_position)
+
+    # Japanese mountain-pass details distributed along the extended route.
+    for i in range(240):
+        var index := randi_range(0, track_points.size() - 1)
+        var center := track_points[index]
+        var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        var sign := -1.0 if i % 2 == 0 else 1.0
+        _add_tree(center + side * sign * randf_range(10.0, 34.0))
+    for i in range(72):
+        var center := track_points[min(i * 5, track_points.size() - 1)]
+        var tangent := (track_points[min(i * 5 + 1, track_points.size() - 1)] - center).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        _add_mountain(center + side * 58.0, randf_range(22.0, 38.0), randf_range(38.0, 66.0))
+        _add_mountain(center - side * 58.0, randf_range(22.0, 38.0), randf_range(38.0, 66.0))
+        if i % 3 == 0:
+            _add_japanese_road_sign(center + side * 6.6, tangent, i)
+
+func _smooth_path(anchors: Array[Vector3], subdivisions: int) -> Array[Vector3]:
+    var result: Array[Vector3] = []
+    for i in range(anchors.size() - 1):
+        var p0: Vector3 = anchors[max(i - 1, 0)]
+        var p1: Vector3 = anchors[i]
+        var p2: Vector3 = anchors[i + 1]
+        var p3: Vector3 = anchors[min(i + 2, anchors.size() - 1)]
+        for step in range(subdivisions):
+            var t := float(step) / float(subdivisions)
+            var t2 := t * t
+            var t3 := t2 * t
+            var point := 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+            result.append(point)
+    result.append(anchors[anchors.size() - 1])
+    return result
+
+func _make_asphalt_material() -> ShaderMaterial:
+    var shader := Shader.new()
+    shader.code = """
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+varying vec3 world_position;
+float hash21(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+void vertex() {
+    world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+    vec2 p = world_position.xz;
+    float grain = hash21(floor(p * 7.0)) * 0.10;
+    float patch = hash21(floor(p * 0.42));
+    float variation = smoothstep(0.25, 0.85, patch) * 0.055;
+    float crack_line = smoothstep(0.985, 1.0, hash21(floor(p * vec2(0.18, 1.7)))) * 0.10;
+    float tone = 0.115 + grain + variation - crack_line;
+    ALBEDO = vec3(tone * 0.92, tone, tone * 1.10);
+    ROUGHNESS = 0.30 + grain * 0.8;
+    METALLIC = 0.10;
+    SPECULAR = 0.72;
+}
+"""
+    var material := ShaderMaterial.new()
+    material.shader = shader
+    return material
+
+func _add_finish_line(pos: Vector3) -> void:
+    var marker := MeshInstance3D.new()
+    var mesh := BoxMesh.new()
+    mesh.size = Vector3(8.0, 0.035, 0.7)
+    marker.mesh = mesh
+    marker.position = pos + Vector3.UP * 0.23
+    marker.material_override = _material(Color(0.88, 0.88, 0.82))
+    add_child(marker)
+    var arch := Node3D.new()
+    arch.position = pos
+    add_child(arch)
+    _add_roadside_post(arch, Vector3(-4.0, 0.0, 0.0), 5.0)
+    _add_roadside_post(arch, Vector3(4.0, 0.0, 0.0), 5.0)
+    var beam := MeshInstance3D.new()
+    var beam_mesh := BoxMesh.new()
+    beam_mesh.size = Vector3(8.4, 0.35, 0.35)
+    beam.mesh = beam_mesh
+    beam.position = Vector3(0, 5.0, 0)
+    beam.material_override = _material(Color(0.68, 0.08, 0.055))
+    arch.add_child(beam)
+
+func _add_roadside_post(parent: Node3D, pos: Vector3, height: float) -> void:
+    var post := MeshInstance3D.new()
+    var mesh := BoxMesh.new()
+    mesh.size = Vector3(0.18, height, 0.18)
+    post.mesh = mesh
+    post.position = pos + Vector3.UP * height * 0.5
+    post.material_override = _material(Color(0.52, 0.55, 0.58))
+    parent.add_child(post)
+
+func _add_japanese_road_sign(pos: Vector3, tangent: Vector3, index: int) -> void:
+    var sign_root := Node3D.new()
+    sign_root.position = pos
+    sign_root.look_at(pos + tangent, Vector3.UP)
+    add_child(sign_root)
+    var pole := MeshInstance3D.new()
+    var pole_mesh := CylinderMesh.new()
+    pole_mesh.top_radius = 0.045
+    pole_mesh.bottom_radius = 0.065
+    pole_mesh.height = 2.4
+    pole.mesh = pole_mesh
+    pole.position = Vector3(0, 1.2, 0)
+    pole.material_override = _material(Color(0.42, 0.45, 0.48))
+    sign_root.add_child(pole)
+    var board := MeshInstance3D.new()
+    var board_mesh := BoxMesh.new()
+    board_mesh.size = Vector3(1.25, 0.78, 0.10)
+    board.mesh = board_mesh
+    board.position = Vector3(0, 2.45, 0)
+    board.material_override = _material(Color(0.72, 0.12, 0.075) if index % 2 == 0 else Color(0.12, 0.32, 0.22))
+    sign_root.add_child(board)
 
 func _add_mountain(pos: Vector3, radius: float, height: float) -> void:
     var mountain := MeshInstance3D.new()
