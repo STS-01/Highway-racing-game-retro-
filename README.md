@@ -75,3 +75,14 @@ The vehicle and environment meshes in this prototype are generated from original
 
 ## Testing note
 These changes were committed to the repository, but have not been run in the Godot editor/runtime in this environment. Please import the latest commit and check the Output panel for any GDScript or shader errors. The procedural course length and 15-minute timer are design targets and may need tuning after a playtest.
+
+
+## Mountain switchback road update
+- Replaced the old sine-wave route with nine long alternating mountain traverses connected by eight broad 180-degree hairpins.
+- Added gentle sweeping bends along the long traverses and gradual elevation loss across the pass.
+- Road asphalt remains one continuous ribbon mesh; the static road collider is generated from that same mesh as a single concave trimesh.
+- Edge markings and both continuous swept guardrail paths are offset from the same smoothed centreline.
+- Added reflective hairpin apex markers and aligned the player spawn and finish gantry to the route direction.
+- The new route is approximately 9 km including hairpin arcs, designed for the existing 15-minute race limit.
+
+Please test the new build in Godot 4.8. In particular, check that the player spawns on the first road lane, the road collider is solid, and the guardrail collision behaves correctly at the hairpin joins. The source changes have been committed but have not been runtime-tested here.
