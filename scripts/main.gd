@@ -119,18 +119,37 @@ func _build_track() -> void:
     road.material_override = _make_asphalt_material()
     add_child(road)
 
-    # Each short road section has a matching physical deck. Short sections follow
-    # the smoothed centerline closely, avoiding the gaps between old long boxes.
-    for i in range(track_points.size() - 1):
-        _add_road_collision_segment(track_points[i], track_points[i + 1], 8.0, 0.34)
-        var a := track_points[i]
-        var b := track_points[i + 1]
-        var tangent := (b - a).normalized()
-        var side := Vector3.UP.cross(tangent).normalized()
-        _add_road_paint_segment(a + side * 3.78 + Vector3.UP * 0.205, b + side * 3.78 + Vector3.UP * 0.205, 0.11, Color(0.76, 0.79, 0.78))
-        _add_road_paint_segment(a - side * 3.78 + Vector3.UP * 0.205, b - side * 3.78 + Vector3.UP * 0.205, 0.11, Color(0.76, 0.79, 0.78))
-        if i % 5 == 0:
-            _add_road_paint_segment(a.lerp(b, 0.12) + Vector3.UP * 0.207, a.lerp(b, 0.42) + Vector3.UP * 0.207, 0.09, Color(0.88, 0.68, 0.24))
+    # One continuous concave road collider is generated from the exact same
+    # triangle mesh as the visible asphalt. No separate box tiles or seams.
+    var road_body := StaticBody3D.new()
+    road_body.name = "ContinuousRoadCollision"
+    var road_shape := CollisionShape3D.new()
+    road_shape.shape = road.mesh.create_trimesh_shape()
+    road_body.add_child(road_shape)
+    add_child(road_body)
+
+    # Continuous edge markings use the same smoothed centerline and offset frame.
+    var left_edge := _offset_track(track_points, 3.78, 0.205)
+    var right_edge := _offset_track(track_points, -3.78, 0.205)
+    var edge_left := MeshInstance3D.new()
+    edge_left.mesh = _make_ribbon(left_edge, 0.11, 0.0)
+    edge_left.material_override = _material(Color(0.76, 0.79, 0.78))
+    add_child(edge_left)
+    var edge_right := MeshInstance3D.new()
+    edge_right.mesh = _make_ribbon(right_edge, 0.11, 0.0)
+    edge_right.material_override = _material(Color(0.76, 0.79, 0.78))
+    add_child(edge_right)
+
+    # Broken yellow center line, placed on the road surface along the bends.
+    for i in range(0, track_points.size() - 3, 5):
+        var dash_points: Array[Vector3] = []
+        dash_points.append(track_points[i] + Vector3.UP * 0.205)
+        dash_points.append(track_points[i + 1] + Vector3.UP * 0.205)
+        dash_points.append(track_points[i + 2] + Vector3.UP * 0.205)
+        var dash := MeshInstance3D.new()
+        dash.mesh = _make_ribbon(dash_points, 0.09, 0.0)
+        dash.material_override = _material(Color(0.88, 0.68, 0.24))
+        add_child(dash)
 
     _build_guardrails(track_points)
     _scatter_terrain()
@@ -269,22 +288,66 @@ func _add_mountain(pos: Vector3, radius: float, height: float) -> void:
     mountain.material_override = _material(Color(0.055, 0.075, 0.105))
     add_child(mountain)
 
+func _offset_track(points: Array[Vector3], lateral_offset: float, vertical_offset: float = 0.0) -> Array[Vector3]:
+    var result: Array[Vector3] = []
+    for i in range(points.size()):
+        var tangent: Vector3
+        if i == 0:
+            tangent = (points[1] - points[0]).normalized()
+        elif i == points.size() - 1:
+            tangent = (points[i] - points[i - 1]).normalized()
+        else:
+            tangent = (points[i + 1] - points[i - 1]).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        result.append(points[i] + side * lateral_offset + Vector3.UP * vertical_offset)
+    return result
+
 func _build_guardrails(points: Array[Vector3]) -> void:
-    for sign in [-1.0, 1.0]:
-        var offsets: Array[Vector3] = []
-        for i in range(points.size()):
-            var tangent: Vector3
-            if i == 0:
-                tangent = (points[1] - points[0]).normalized()
-            elif i == points.size() - 1:
-                tangent = (points[i] - points[i - 1]).normalized()
-            else:
-                tangent = ((points[i] - points[i - 1]).normalized() + (points[i + 1] - points[i]).normalized()).normalized()
-            offsets.append(points[i] + Vector3.UP.cross(tangent).normalized() * sign * 4.85)
-        for i in range(offsets.size() - 1):
-            _add_guardrail_segment(offsets[i], offsets[i + 1])
-        for i in range(0, offsets.size(), 2):
-            _add_post(offsets[i], Color(0.43, 0.46, 0.49))
+    # Continuous swept rail surfaces follow the exact same curve as the road.
+    # Their collision boxes overlap so a fast-moving car cannot slip through joints.
+    for side_sign in [-1.0, 1.0]:
+        var rail_path := _offset_track(points, side_sign * 4.65, 1.02)
+        var rail_visual := MeshInstance3D.new()
+        rail_visual.name = "ContinuousGuardrailVisual"
+        rail_visual.mesh = _make_vertical_rail_mesh(rail_path, 0.34)
+        rail_visual.material_override = _material(Color(0.55, 0.60, 0.65))
+        add_child(rail_visual)
+
+        for i in range(rail_path.size() - 1):
+            var a: Vector3 = rail_path[i]
+            var b: Vector3 = rail_path[i + 1]
+            var direction := b - a
+            var midpoint := (a + b) * 0.5
+            var body := StaticBody3D.new()
+            body.name = "GuardrailCollision"
+            body.position = midpoint
+            body.look_at(midpoint + direction, Vector3.UP)
+            var collision := CollisionShape3D.new()
+            var shape := BoxShape3D.new()
+            shape.size = Vector3(0.34, 0.62, direction.length() + 0.42)
+            collision.shape = shape
+            body.add_child(collision)
+            add_child(body)
+
+        for i in range(0, rail_path.size(), 5):
+            _add_post(rail_path[i] - Vector3.UP * 0.98, Color(0.43, 0.46, 0.49))
+
+func _make_vertical_rail_mesh(path: Array[Vector3], rail_height: float) -> ArrayMesh:
+    var vertices := PackedVector3Array()
+    var indices := PackedInt32Array()
+    for point in path:
+        vertices.append(point + Vector3.UP * rail_height * 0.5)
+        vertices.append(point - Vector3.UP * rail_height * 0.5)
+    for i in range(path.size() - 1):
+        var n := i * 2
+        indices.append_array(PackedInt32Array([n, n + 1, n + 2, n + 1, n + 3, n + 2]))
+    var arrays := []
+    arrays.resize(Mesh.ARRAY_MAX)
+    arrays[Mesh.ARRAY_VERTEX] = vertices
+    arrays[Mesh.ARRAY_INDEX] = indices
+    var mesh := ArrayMesh.new()
+    mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+    return mesh
 
 func _add_guardrail_segment(a: Vector3, b: Vector3) -> void:
     var direction := b - a
