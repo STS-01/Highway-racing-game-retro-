@@ -282,13 +282,16 @@ void fragment() {
     float patch = hash21(floor(p * 0.42));
     float variation = smoothstep(0.25, 0.85, patch) * 0.055;
     float crack_line = smoothstep(0.985, 1.0, hash21(floor(p * vec2(0.18, 1.7)))) * 0.10;
-    float tone = 0.115 + grain + variation - crack_line;
+    // Lift the asphalt base value so it reads clearly against the dark
+    // mountain terrain, especially in the night/rain lighting setup.
+    float tone = 0.205 + grain + variation - crack_line;
     float puddle_noise = hash21(floor(p * 0.16));
     float puddle = smoothstep(0.58, 0.82, puddle_noise);
-    ALBEDO = vec3(tone * 0.92, tone, tone * 1.10) * mix(1.0, 0.78, puddle);
-    ROUGHNESS = mix(0.42, 0.10, puddle) + grain * 0.45;
-    METALLIC = 0.12;
-    SPECULAR = 0.82;
+    // Wet patches remain reflective, but no longer darken the whole road.
+    ALBEDO = vec3(tone * 0.90, tone * 0.98, tone * 1.08) * mix(1.0, 0.90, puddle);
+    ROUGHNESS = mix(0.68, 0.30, puddle) + grain * 0.25;
+    METALLIC = 0.0;
+    SPECULAR = 0.48;
 }
 """
     var material := ShaderMaterial.new()
