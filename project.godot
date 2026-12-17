@@ -39,5 +39,10 @@ toggle_racing_line={
 "events": [Object(InputEventKey,"physical_keycode":76)]
 }
 
+handbrake={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":32)]
+}
+
 [physics]
 3d/physics_engine="Jolt Physics"
