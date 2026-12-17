@@ -38,19 +38,19 @@ func _build_environment() -> void:
     var sky_mat := ProceduralSkyMaterial.new()
     sky_mat.sky_top_color = Color(0.018, 0.025, 0.055)
     sky_mat.sky_horizon_color = Color(0.12, 0.10, 0.13)
-    sky_mat.ground_bottom_color = Color(0.025, 0.035, 0.03)
+    sky_mat.ground_bottom_color = Color(0.055, 0.065, 0.07)
     sky_mat.ground_horizon_color = Color(0.08, 0.075, 0.08)
     env.sky.sky_material = sky_mat
     env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
     env.ambient_light_color = Color(0.38, 0.40, 0.52)
-    env.ambient_light_energy = 0.45
+    env.ambient_light_energy = 0.85
     world.environment = env
     add_child(world)
 
     var sun := DirectionalLight3D.new()
     sun.rotation_degrees = Vector3(-48, -25, 0)
     sun.light_color = Color(0.55, 0.62, 0.9)
-    sun.light_energy = 0.35
+    sun.light_energy = 0.7
     add_child(sun)
 
     var ground := MeshInstance3D.new()
@@ -59,7 +59,7 @@ func _build_environment() -> void:
     ground.mesh = plane
     ground.position.y = -0.7
     var ground_mat := StandardMaterial3D.new()
-    ground_mat.albedo_color = Color(0.045, 0.075, 0.06)
+    ground_mat.albedo_color = Color(0.075, 0.095, 0.085)
     ground_mat.roughness = 1.0
     ground.material_override = ground_mat
     add_child(ground)
@@ -102,10 +102,11 @@ func _build_track() -> void:
         var b := points[i + 1]
         var direction := (b - a).normalized()
         var side := Vector3.UP.cross(direction).normalized()
-        _add_box(a + side * 3.9 + Vector3.UP * 0.13, b + side * 3.9 + Vector3.UP * 0.13, 0.12, Color(0.72, 0.72, 0.66))
-        _add_box(a - side * 3.9 + Vector3.UP * 0.13, b - side * 3.9 + Vector3.UP * 0.13, 0.12, Color(0.72, 0.72, 0.66))
+        # Paint edge lines onto the road surface instead of using floating box rails.
+        _add_road_paint_segment(a + side * 3.72 + Vector3.UP * 0.205, b + side * 3.72 + Vector3.UP * 0.205, 0.12, Color(0.78, 0.78, 0.72))
+        _add_road_paint_segment(a - side * 3.72 + Vector3.UP * 0.205, b - side * 3.72 + Vector3.UP * 0.205, 0.12, Color(0.78, 0.78, 0.72))
         if i % 2 == 0:
-            _add_box(a + Vector3.UP * 0.14, a.lerp(b, 0.48) + Vector3.UP * 0.14, 0.10, Color(0.78, 0.68, 0.28))
+            _add_road_paint_segment(a.lerp(b, 0.12) + Vector3.UP * 0.205, a.lerp(b, 0.42) + Vector3.UP * 0.205, 0.10, Color(0.82, 0.70, 0.30))
 
     for i in range(0, points.size() - 1):
         var mid := points[i].lerp(points[i + 1], 0.5)
@@ -159,6 +160,17 @@ func _add_road_collision_segment(a: Vector3, b: Vector3, width: float, height: f
     body.add_child(collision)
     add_child(body)
 
+func _add_road_paint_segment(a: Vector3, b: Vector3, width: float, color: Color) -> void:
+    var length := a.distance_to(b)
+    var stripe := MeshInstance3D.new()
+    var mesh := BoxMesh.new()
+    mesh.size = Vector3(width, 0.025, length)
+    stripe.mesh = mesh
+    stripe.position = (a + b) * 0.5
+    stripe.look_at(b, Vector3.UP)
+    stripe.material_override = _material(color)
+    add_child(stripe)
+
 func _add_box(a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
     var length := a.distance_to(b)
     var mesh := BoxMesh.new()
@@ -197,7 +209,7 @@ func _add_tree(pos: Vector3) -> void:
     cone.height = 2.8
     crown.mesh = cone
     crown.position = pos + Vector3.UP * 3.0
-    crown.material_override = _material(Color(0.035, 0.13, 0.09))
+    crown.material_override = _material(Color(0.055, 0.19, 0.12))
     add_child(crown)
 
 func _material(color: Color) -> StandardMaterial3D:
