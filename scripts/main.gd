@@ -43,17 +43,30 @@ func _build_environment() -> void:
     env.sky.sky_material = sky_mat
     env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
     env.ambient_light_color = Color(0.38, 0.40, 0.52)
-    env.ambient_light_energy = 0.72
+    env.ambient_light_energy = 0.82
+    env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+    env.tonemap_exposure = 1.05
+    env.glow_enabled = true
+    env.glow_intensity = 0.35
+    env.glow_strength = 0.65
+    env.ssao_enabled = true
+    env.ssao_radius = 2.0
+    env.ssao_intensity = 1.3
+    env.ssil_enabled = true
+    env.ssil_intensity = 0.45
     env.fog_enabled = true
     env.fog_light_color = Color(0.12, 0.14, 0.20)
-    env.fog_density = 0.006
+    env.fog_density = 0.004
+    env.fog_sky_affect = 0.45
     world.environment = env
     add_child(world)
 
     var sun := DirectionalLight3D.new()
     sun.rotation_degrees = Vector3(-48, -25, 0)
     sun.light_color = Color(0.55, 0.62, 0.9)
-    sun.light_energy = 0.7
+    sun.light_energy = 0.32
+    sun.shadow_enabled = true
+    sun.directional_shadow_max_distance = 100.0
     add_child(sun)
 
     var ground := MeshInstance3D.new()
@@ -62,8 +75,9 @@ func _build_environment() -> void:
     ground.mesh = plane
     ground.position.y = -0.7
     var ground_mat := StandardMaterial3D.new()
-    ground_mat.albedo_color = Color(0.075, 0.095, 0.085)
-    ground_mat.roughness = 1.0
+    ground_mat.albedo_color = Color(0.105, 0.125, 0.105)
+    ground_mat.roughness = 0.94
+    ground_mat.metallic = 0.0
     ground.material_override = ground_mat
     add_child(ground)
 
@@ -111,12 +125,6 @@ func _build_track() -> void:
         if i % 2 == 0:
             _add_road_paint_segment(a.lerp(b, 0.12) + Vector3.UP * 0.205, a.lerp(b, 0.42) + Vector3.UP * 0.205, 0.10, Color(0.82, 0.70, 0.30))
 
-    for i in range(0, points.size() - 1):
-        var mid := points[i].lerp(points[i + 1], 0.5)
-        var direction := (points[i + 1] - points[i]).normalized()
-        var side := Vector3.UP.cross(direction).normalized()
-        for sign in [-1.0, 1.0]:
-            _add_post(mid + side * sign * 5.0, Color(0.48, 0.50, 0.52))
     for i in range(35):
         var z := 10.0 - float(i) * 3.6
         var x := 16.0 + sin(float(i) * 1.7) * 5.0
@@ -129,13 +137,8 @@ func _build_track() -> void:
         _add_mountain(Vector3(-48.0 - sin(i * 0.7) * 8.0, -1.0, z), 18.0 + float(i % 4) * 5.0, 28.0 + float(i % 3) * 8.0)
         _add_mountain(Vector3(49.0 + cos(i * 0.8) * 7.0, -1.0, z - 5.0), 20.0 + float(i % 5) * 4.0, 32.0 + float(i % 4) * 7.0)
 
-    # Continuous segmented guardrails along both sides of the route.
-    for i in range(points.size() - 1):
-        var a := points[i]
-        var b := points[i + 1]
-        var side := Vector3.UP.cross((b - a).normalized()).normalized()
-        for sign in [-1.0, 1.0]:
-            _add_guardrail(a + side * sign * 4.8, b + side * sign * 4.8)
+    _build_guardrails(points)
+    _scatter_terrain()
 
 func _add_mountain(pos: Vector3, radius: float, height: float) -> void:
     var mountain := MeshInstance3D.new()
@@ -150,15 +153,63 @@ func _add_mountain(pos: Vector3, radius: float, height: float) -> void:
     mountain.material_override = _material(Color(0.055, 0.075, 0.105))
     add_child(mountain)
 
-func _add_guardrail(a: Vector3, b: Vector3) -> void:
+func _build_guardrails(points: Array[Vector3]) -> void:
+    for sign in [-1.0, 1.0]:
+        var offsets: Array[Vector3] = []
+        for i in range(points.size()):
+            var tangent: Vector3
+            if i == 0:
+                tangent = (points[1] - points[0]).normalized()
+            elif i == points.size() - 1:
+                tangent = (points[i] - points[i - 1]).normalized()
+            else:
+                tangent = ((points[i] - points[i - 1]).normalized() + (points[i + 1] - points[i]).normalized()).normalized()
+            offsets.append(points[i] + Vector3.UP.cross(tangent).normalized() * sign * 4.85)
+        for i in range(offsets.size() - 1):
+            _add_guardrail_segment(offsets[i], offsets[i + 1])
+        for i in range(0, offsets.size(), 2):
+            _add_post(offsets[i], Color(0.43, 0.46, 0.49))
+
+func _add_guardrail_segment(a: Vector3, b: Vector3) -> void:
+    var direction := b - a
     var rail := MeshInstance3D.new()
     var mesh := BoxMesh.new()
-    mesh.size = Vector3(0.18, 0.22, a.distance_to(b) + 0.35)
+    mesh.size = Vector3(0.16, 0.22, direction.length() + 0.10)
     rail.mesh = mesh
-    rail.position = (a + b) * 0.5 + Vector3.UP * 0.88
-    rail.look_at(b + Vector3.UP * 0.88, Vector3.UP)
-    rail.material_override = _material(Color(0.48, 0.51, 0.54))
+    rail.position = (a + b) * 0.5 + Vector3.UP * 0.92
+    rail.look_at(b + Vector3.UP * 0.92, Vector3.UP)
+    rail.material_override = _material(Color(0.52, 0.56, 0.60))
     add_child(rail)
+
+func _scatter_terrain() -> void:
+    var palette := [Color(0.10, 0.16, 0.105), Color(0.15, 0.18, 0.12), Color(0.19, 0.17, 0.12), Color(0.12, 0.14, 0.13), Color(0.22, 0.20, 0.15)]
+    for i in range(100):
+        var z := randf_range(-125.0, 35.0)
+        var side := -1.0 if i % 2 == 0 else 1.0
+        var x := side * randf_range(12.0, 46.0)
+        var patch := MeshInstance3D.new()
+        var patch_mesh := PlaneMesh.new()
+        var extent := randf_range(6.0, 16.0)
+        patch_mesh.size = Vector2(extent, extent * randf_range(0.8, 1.7))
+        patch.mesh = patch_mesh
+        patch.position = Vector3(x, -0.64, z)
+        patch.rotation.y = randf_range(0.0, TAU)
+        var mat := _material(palette[randi() % palette.size()])
+        mat.roughness = randf_range(0.82, 1.0)
+        patch.material_override = mat
+        add_child(patch)
+    for i in range(85):
+        var z := randf_range(-122.0, 32.0)
+        var side := -1.0 if i % 2 == 0 else 1.0
+        var rock := MeshInstance3D.new()
+        var rock_mesh := SphereMesh.new()
+        rock_mesh.radius = randf_range(0.35, 1.15)
+        rock_mesh.height = rock_mesh.radius * 1.25
+        rock.mesh = rock_mesh
+        rock.position = Vector3(side * randf_range(8.0, 26.0), -0.12, z)
+        rock.scale = Vector3(1.5, 0.65, 1.0)
+        rock.material_override = _material(Color(0.16, 0.17, 0.17))
+        add_child(rock)
 
 func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> ArrayMesh:
     var vertices := PackedVector3Array()
@@ -281,7 +332,7 @@ func _build_hud() -> void:
     help.position = Vector2(24, 58)
     help.add_theme_font_size_override("font_size", 15)
     help.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
-    help.text = "WASD / ARROWS  DRIVE     SPACE  HANDBRAKE     C  CAMERA"
+    help.text = "WASD / ARROWS DRIVE   SPACE HANDBRAKE   C CAMERA   H HEADLIGHTS"
     hud.add_child(help)
 
     var speed_label := Label.new()
@@ -319,6 +370,13 @@ func _build_hud() -> void:
     )
     hud.add_child(start)
 
+    var light_status := Label.new()
+    light_status.name = "HeadlightStatus"
+    light_status.position = Vector2(24, 248)
+    light_status.text = "HEADLIGHTS: ON (H)"
+    light_status.add_theme_color_override("font_color", Color(0.9, 0.86, 0.68))
+    hud.add_child(light_status)
+
     var radio_button := Button.new()
     radio_button.name = "RadioButton"
     radio_button.text = "RADIO: OFF (R)"
@@ -340,8 +398,14 @@ func _toggle_radio() -> void:
                 player.toggle_radio()
 
 func _unhandled_input(event: InputEvent) -> void:
-    if event is InputEventKey and event.pressed and event.keycode == KEY_R:
-        _toggle_radio()
+    if event is InputEventKey and event.pressed and not event.echo:
+        if event.keycode == KEY_R:
+            _toggle_radio()
+        elif event.keycode == KEY_H and is_instance_valid(player):
+            var enabled: bool = player.toggle_headlights()
+            var status := hud.get_node_or_null("HeadlightStatus") as Label
+            if status:
+                status.text = "HEADLIGHTS: ON (H)" if enabled else "HEADLIGHTS: OFF (H)"
 
 func _update_timer() -> void:
     var label := hud.get_node_or_null("Timer") as Label
