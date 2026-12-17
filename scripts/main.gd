@@ -105,7 +105,8 @@ func _build_track() -> void:
     var road_mat := StandardMaterial3D.new()
     road_mat.albedo_color = Color(0.22, 0.24, 0.27)
     road_mat.roughness = 0.95
-    road_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    road_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+    road_mat.metallic = 0.0
     road_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
     road.material_override = road_mat
     add_child(road)
@@ -287,23 +288,42 @@ func _add_post(pos: Vector3, color: Color) -> void:
 func _add_tree(pos: Vector3) -> void:
     var trunk := MeshInstance3D.new()
     var cylinder := CylinderMesh.new()
-    cylinder.top_radius = 0.12
-    cylinder.bottom_radius = 0.2
-    cylinder.height = 2.2
+    cylinder.top_radius = 0.10
+    cylinder.bottom_radius = 0.24
+    cylinder.height = 2.5
+    cylinder.radial_segments = 6
     trunk.mesh = cylinder
-    trunk.position = pos + Vector3.UP * 1.1
-    trunk.material_override = _material(Color(0.16, 0.10, 0.075))
+    trunk.position = pos + Vector3.UP * 1.25
+    trunk.material_override = _material(Color(0.18, 0.105, 0.065))
     add_child(trunk)
-    var crown := MeshInstance3D.new()
-    var cone := CylinderMesh.new()
-    cone.top_radius = 0.0
-    cone.bottom_radius = 1.15
-    cone.height = 2.8
-    cone.radial_segments = 7
-    crown.mesh = cone
-    crown.position = pos + Vector3.UP * 3.0
-    crown.material_override = _material(Color(0.045, 0.13, 0.09))
-    add_child(crown)
+
+    # Three overlapping foliage tiers add depth and a recognizable Japanese
+    # cedar/pine silhouette; vary scale and hue so the forest isn't cloned.
+    var greens := [Color(0.035, 0.12, 0.075), Color(0.055, 0.16, 0.095), Color(0.075, 0.18, 0.11), Color(0.045, 0.105, 0.09)]
+    var tree_scale := randf_range(0.78, 1.28)
+    for tier in range(3):
+        var crown := MeshInstance3D.new()
+        var cone := CylinderMesh.new()
+        cone.top_radius = 0.0
+        cone.bottom_radius = (1.25 - float(tier) * 0.24) * tree_scale
+        cone.height = (2.25 - float(tier) * 0.22) * tree_scale
+        cone.radial_segments = 7
+        crown.mesh = cone
+        crown.position = pos + Vector3.UP * (2.35 + float(tier) * 0.92) * tree_scale
+        crown.material_override = _material(greens[randi() % greens.size()])
+        add_child(crown)
+
+    # Small irregular shrub clusters around the trunk break up empty ground.
+    for shrub_index in range(3):
+        var shrub := MeshInstance3D.new()
+        var shrub_mesh := SphereMesh.new()
+        shrub_mesh.radius = randf_range(0.28, 0.52)
+        shrub_mesh.height = shrub_mesh.radius * 1.2
+        shrub.mesh = shrub_mesh
+        shrub.position = pos + Vector3(randf_range(-1.0, 1.0), 0.28, randf_range(-0.8, 0.8))
+        shrub.scale = Vector3(1.3, 0.7, 1.0)
+        shrub.material_override = _material(greens[randi() % greens.size()])
+        add_child(shrub)
 
 func _material(color: Color) -> StandardMaterial3D:
     var mat := StandardMaterial3D.new()
