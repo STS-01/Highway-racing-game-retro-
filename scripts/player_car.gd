@@ -216,7 +216,7 @@ func _make_camera(camera_name: String, pos: Vector3, target: Vector3) -> Camera3
     camera.name = camera_name
     add_child(camera)
     camera.position = pos
-    camera.look_at(target, Vector3.UP)
+    camera.look_at(to_global(target), Vector3.UP)
     camera.current = false
     return camera
 
