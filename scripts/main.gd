@@ -103,49 +103,50 @@ func _build_environment() -> void:
     add_child(ground_body)
 
 func _build_track() -> void:
-    # Nine long switchback traverses linked by broad 180-degree hairpins.
-    # The route alternates uphill/downhill direction like a real mountain pass.
-    # Total centreline distance is roughly 7.8 km before spline refinement.
+    # Each traverse occupies its own hillside strip, one turn diameter apart.
+    var apex_indices: Array[int] = []
+    const SUBDIVISIONS := 3
     var anchors: Array[Vector3] = []
     var lane_half_width := 54.0
     var traverse_length := 860.0
-    var traverse_steps := 22
+    var traverse_steps := 100
     var hairpin_steps := 20
     var elevation := 0.0
-    var distance_so_far := 0.0
 
     for row in range(9):
-        var lane_x := -lane_half_width if row % 2 == 0 else lane_half_width
+        var lane_x := (row - 4) * 2.0 * lane_half_width
         var start_z := 0.0 if row % 2 == 0 else -traverse_length
         var end_z := -traverse_length if row % 2 == 0 else 0.0
         for step in range(traverse_steps + 1):
             var t := float(step) / float(traverse_steps)
             var z := lerpf(start_z, end_z, t)
             var gentle_sweep := sin(PI * t) * sin(PI * t) * 8.0 * (1.0 if row % 2 == 0 else -1.0)
-            var point := Vector3(lane_x + gentle_sweep, elevation, z)
-            if anchors.is_empty() or anchors[anchors.size() - 1].distance_to(point) > 0.1:
-                anchors.append(point)
+            if step > 0 or row == 0:
+                anchors.append(Vector3(lane_x + gentle_sweep, elevation, z))
             if step < traverse_steps:
-                elevation -= (traverse_length / float(traverse_steps)) * 0.0032
+                elevation -= (traverse_length / traverse_steps) * 0.0032
         if row < 8:
-            # Semicircular hairpin joins the two parallel traverses tangentially.
-            # Match the incoming and outgoing tangents exactly:
-            # even rows arrive heading -Z and leave +Z; odd rows do the reverse.
-            var angle_start := PI if row % 2 == 0 else 0.0
-            var angle_end := TAU if row % 2 == 0 else PI
-            var turn_z := end_z
+            # Advance east on both turns. The last sample starts the next row.
+            var turn_sign := -1.0 if row % 2 == 0 else 1.0
             for step in range(1, hairpin_steps + 1):
-                var t := float(step) / float(hairpin_steps)
-                var angle := lerpf(angle_start, angle_end, t)
-                var point := Vector3(
-                    lane_half_width * cos(angle),
+                var angle := PI * step / hairpin_steps
+                elevation -= PI * lane_half_width / hairpin_steps * 0.0032
+                if step * 2 == hairpin_steps:
+                    apex_indices.append(anchors.size() * SUBDIVISIONS)
+                anchors.append(Vector3(
+                    lane_x + lane_half_width * (1.0 - cos(angle)),
                     elevation,
-                    turn_z + lane_half_width * sin(angle)
-                )
-                anchors.append(point)
-                elevation -= (PI * lane_half_width / float(hairpin_steps)) * 0.0032
+                    end_z + turn_sign * lane_half_width * sin(angle)
+                ))
 
-    track_points = _smooth_path(anchors, 5)
+    track_points = _smooth_path(anchors, SUBDIVISIONS)
+
+    # The verge shares the road frame and supports scenery out to 34 m.
+    var terrain := MeshInstance3D.new()
+    terrain.name = "RoadsideTerrain"
+    terrain.mesh = _make_ribbon(track_points, 86.0, 0.0)
+    terrain.material_override = _material(Color(0.105, 0.15, 0.105))
+    add_child(terrain)
 
     var road := MeshInstance3D.new()
     road.name = "ContinuousTougeAsphalt"
@@ -160,7 +161,7 @@ func _build_track() -> void:
         var a: Vector3 = track_points[i]
         var b: Vector3 = track_points[i + 1]
         var direction := b - a
-        var midpoint := (a + b) * 0.5 - Vector3.UP * 0.12
+        var midpoint := (a + b) * 0.5 - Vector3.UP * 0.13
         var road_body := StaticBody3D.new()
         road_body.name = "RoadCollisionSegment"
         road_body.position = midpoint
@@ -173,8 +174,8 @@ func _build_track() -> void:
         road_body.add_child(road_shape)
 
     # Continuous edge markings use the same smoothed centerline and offset frame.
-    var left_edge := _offset_track(track_points, 3.78, 0.205)
-    var right_edge := _offset_track(track_points, -3.78, 0.205)
+    var left_edge := _offset_track(track_points, 3.78, 0.14)
+    var right_edge := _offset_track(track_points, -3.78, 0.14)
     var edge_left := MeshInstance3D.new()
     edge_left.mesh = _make_ribbon(left_edge, 0.11, 0.0)
     edge_left.material_override = _material(Color(0.76, 0.79, 0.78))
@@ -187,9 +188,9 @@ func _build_track() -> void:
     # Broken yellow center line, placed on the road surface along the bends.
     for i in range(0, track_points.size() - 3, 5):
         var dash_points: Array[Vector3] = []
-        dash_points.append(track_points[i] + Vector3.UP * 0.205)
-        dash_points.append(track_points[i + 1] + Vector3.UP * 0.205)
-        dash_points.append(track_points[i + 2] + Vector3.UP * 0.205)
+        dash_points.append(track_points[i] + Vector3.UP * 0.14)
+        dash_points.append(track_points[i + 1] + Vector3.UP * 0.14)
+        dash_points.append(track_points[i + 2] + Vector3.UP * 0.14)
         var dash := MeshInstance3D.new()
         dash.mesh = _make_ribbon(dash_points, 0.09, 0.0)
         dash.material_override = _material(Color(0.88, 0.68, 0.24))
@@ -197,7 +198,7 @@ func _build_track() -> void:
 
     _build_guardrails(track_points)
     _scatter_terrain()
-    _add_hairpin_apex_markers(track_points)
+    _add_hairpin_apex_markers(track_points, apex_indices)
 
     # Finish gantry / line at the far end of the route.
     finish_position = track_points[track_points.size() - 1]
@@ -214,26 +215,18 @@ func _build_track() -> void:
         var tree_pos := center + side * sign * randf_range(10.0, 34.0)
         _add_tree(Vector3(tree_pos.x, center.y, tree_pos.z))
     for i in range(72):
-        var center := track_points[min(i * 5, track_points.size() - 1)]
-        var tangent := (track_points[min(i * 5 + 1, track_points.size() - 1)] - center).normalized()
+        var sample := floori(float(i) * (track_points.size() - 1) / 72.0)
+        var center := track_points[sample]
+        var tangent := (track_points[sample + 1] - center).normalized()
         var side := Vector3.UP.cross(tangent).normalized()
-        _add_mountain(center + side * 58.0, randf_range(22.0, 38.0), randf_range(38.0, 66.0))
-        _add_mountain(center - side * 58.0, randf_range(22.0, 38.0), randf_range(38.0, 66.0))
+        # Place mountain bases outside the driving corridor, including bends.
+        var flank := -1.0 if i % 2 == 0 else 1.0
+        _add_mountain(Vector3(flank * 493.0, center.y - 21.0, center.z), randf_range(48.0, 54.0), randf_range(75.0, 110.0))
         if i % 3 == 0:
             _add_japanese_road_sign(center + side * 6.6, tangent, i)
 
-func _add_hairpin_apex_markers(points: Array[Vector3]) -> void:
-    # Reflective red/white chevrons at the tightest bends make each switchback
-    # legible at night without cluttering the drivable asphalt.
-    for row in range(8):
-        var target_z := -860.0 if row % 2 == 0 else 0.0
-        var best_index := 0
-        var best_distance := INF
-        for i in range(points.size()):
-            var distance := absf(points[i].z - target_z)
-            if distance < best_distance:
-                best_distance = distance
-                best_index = i
+func _add_hairpin_apex_markers(points: Array[Vector3], apex_indices: Array[int]) -> void:
+    for best_index in apex_indices:
         var apex: Vector3 = points[best_index]
         var tangent := (points[min(best_index + 2, points.size() - 1)] - points[max(best_index - 2, 0)]).normalized()
         var side := Vector3.UP.cross(tangent).normalized()
@@ -243,7 +236,7 @@ func _add_hairpin_apex_markers(points: Array[Vector3]) -> void:
             marker_mesh.size = Vector3(0.16, 0.85, 0.12)
             marker.mesh = marker_mesh
             var along_curve := -2.8 + float(marker_index) * 1.4
-            marker.position = apex + side * 5.55 + tangent * along_curve + Vector3.UP * 1.0
+            marker.position = apex + side * (5.55 if apex.z < 0.0 else -5.55) + tangent * along_curve + Vector3.UP * 1.0
             add_child(marker)
             marker.look_at(marker.position + tangent, Vector3.UP)
             marker.material_override = _material(Color(0.88, 0.16, 0.12) if marker_index % 2 == 0 else Color(0.88, 0.88, 0.78))
@@ -416,10 +409,8 @@ func _build_guardrails(points: Array[Vector3]) -> void:
             var midpoint := (a + b) * 0.5
             var body := StaticBody3D.new()
             body.name = "GuardrailCollision"
-            body.position = midpoint
-            # Add to the active SceneTree before calling look_at().
+            body.transform = Transform3D(Basis.looking_at(direction, Vector3.UP), midpoint)
             add_child(body)
-            body.look_at(midpoint + direction, Vector3.UP)
             var collision := CollisionShape3D.new()
             var shape := BoxShape3D.new()
             shape.size = Vector3(0.34, 0.62, direction.length() + 0.42)
@@ -464,28 +455,6 @@ func _make_guardrail_beam_mesh(path: Array[Vector3], rail_height: float, rail_th
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
     return mesh
 
-func _add_guardrail_segment(a: Vector3, b: Vector3) -> void:
-    var direction := b - a
-    var midpoint := (a + b) * 0.5 + Vector3.UP * 1.02
-    var body := StaticBody3D.new()
-    body.name = "GuardrailCollision"
-    body.position = midpoint
-    body.look_at(midpoint + direction, Vector3.UP)
-
-    var rail := MeshInstance3D.new()
-    var mesh := BoxMesh.new()
-    mesh.size = Vector3(0.24, 0.34, direction.length() + 0.12)
-    rail.mesh = mesh
-    rail.material_override = _material(Color(0.55, 0.60, 0.65))
-    body.add_child(rail)
-
-    var collision := CollisionShape3D.new()
-    var shape := BoxShape3D.new()
-    shape.size = Vector3(0.30, 0.62, direction.length() + 0.16)
-    collision.shape = shape
-    body.add_child(collision)
-    add_child(body)
-
 func _scatter_terrain() -> void:
     # Keep all scenery beside the road and relative to the local track height.
     # The old large, flat PlaneMesh patches sat at a fixed Y and buried lower
@@ -512,6 +481,7 @@ func _scatter_terrain() -> void:
         # Keep the rocks visibly above the local roadside surface instead of burying them.
         rock.position = Vector3(rock_pos.x, center.y + rock_mesh.radius * 0.18, rock_pos.z)
         rock.scale = Vector3(randf_range(1.4, 3.2), 0.65, randf_range(1.0, 2.0))
+        rock.position += side * sign * maxf(0.0, 6.0 + rock_mesh.radius * maxf(rock.scale.x, rock.scale.z) - distance)
         rock.rotation.y = randf_range(0.0, TAU)
         rock.material_override = _material(rock_palette[randi() % rock_palette.size()])
         add_child(rock)
@@ -532,51 +502,19 @@ func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> Arra
         vertices.append(points[i] - side * width * 0.5 + Vector3.UP * y_offset)
     for i in range(points.size() - 1):
         var n := i * 2
-        # Keep triangle winding upward so the concave road collider has floor-facing normals.
-        indices.append_array(PackedInt32Array([n, n + 1, n + 2, n + 1, n + 3, n + 2]))
+        # Godot uses clockwise front faces. Paint and terrain must face up.
+        indices.append_array(PackedInt32Array([n, n + 2, n + 1, n + 1, n + 2, n + 3]))
+    var normals := PackedVector3Array()
+    normals.resize(vertices.size())
+    normals.fill(Vector3.UP)
     var arrays := []
     arrays.resize(Mesh.ARRAY_MAX)
+    arrays[Mesh.ARRAY_NORMAL] = normals
     arrays[Mesh.ARRAY_VERTEX] = vertices
     arrays[Mesh.ARRAY_INDEX] = indices
     var mesh := ArrayMesh.new()
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
     return mesh
-
-func _add_road_collision_segment(a: Vector3, b: Vector3, width: float, height: float) -> void:
-    var midpoint := (a + b) * 0.5 - Vector3.UP * (height * 0.5 - 0.12)
-    var direction := b - a
-    var body := StaticBody3D.new()
-    body.name = "RoadCollisionSegment"
-    body.position = midpoint
-    body.look_at(midpoint + direction, Vector3.UP)
-    var collision := CollisionShape3D.new()
-    var box := BoxShape3D.new()
-    box.size = Vector3(width, height, direction.length() + 0.18)
-    collision.shape = box
-    body.add_child(collision)
-    add_child(body)
-
-func _add_road_paint_segment(a: Vector3, b: Vector3, width: float, color: Color) -> void:
-    var length := a.distance_to(b)
-    var stripe := MeshInstance3D.new()
-    var mesh := BoxMesh.new()
-    mesh.size = Vector3(width, 0.025, length)
-    stripe.mesh = mesh
-    stripe.position = (a + b) * 0.5
-    stripe.look_at(b, Vector3.UP)
-    stripe.material_override = _material(color)
-    add_child(stripe)
-
-func _add_box(a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
-    var length := a.distance_to(b)
-    var mesh := BoxMesh.new()
-    mesh.size = Vector3(thickness, thickness, length)
-    var node := MeshInstance3D.new()
-    node.mesh = mesh
-    node.position = (a + b) * 0.5
-    node.look_at(b, Vector3.UP)
-    node.material_override = _material(color)
-    add_child(node)
 
 func _add_post(pos: Vector3, color: Color) -> void:
     var body := StaticBody3D.new()
