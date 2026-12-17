@@ -61,8 +61,7 @@ func _build_environment() -> void:
     env.ssao_enabled = true
     env.ssao_radius = 2.0
     env.ssao_intensity = 1.3
-    env.ssil_enabled = true
-    env.ssil_intensity = 0.45
+    # SSIL requires Forward+, while this project uses GL Compatibility.
     env.fog_enabled = true
     env.fog_light_color = Color(0.12, 0.14, 0.20)
     env.fog_density = 0.004
