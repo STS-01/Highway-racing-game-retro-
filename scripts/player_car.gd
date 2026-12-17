@@ -20,6 +20,11 @@ var camera_pivot: Node3D
 var camera_pitch := 0.0
 var mouse_sensitivity := 0.003
 var mouse_look_active := false
+var wheel_nodes: Array[Node3D] = []
+var steering_wheel: Node3D
+var smoke_particles: GPUParticles3D
+var skid_timer := 0.0
+var suspension_phase := 0.0
 
 func _ready() -> void:
     _build_car_visual()
@@ -32,6 +37,7 @@ func _physics_process(delta: float) -> void:
     var handbrake := Input.is_action_pressed("handbrake")
 
     var old_basis := global_transform.basis
+    var speed_before := Vector2(velocity.x, velocity.z).length()
     var local_velocity := old_basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
     var longitudinal_speed := -local_velocity.z
 
@@ -81,8 +87,17 @@ func _physics_process(delta: float) -> void:
 
     if car_visual:
         var visual_slip := clampf(current_drift_angle / 45.0, -1.0, 1.0)
-        car_visual.rotation.z = lerpf(car_visual.rotation.z, -visual_slip * 0.10, 5.0 * delta)
-        car_visual.rotation.x = lerpf(car_visual.rotation.x, 0.0, 4.0 * delta)
+        car_visual.rotation.z = lerpf(car_visual.rotation.z, -steer * 0.045 - visual_slip * 0.12, 4.0 * delta)
+        car_visual.rotation.x = lerpf(car_visual.rotation.x, clampf(-throttle * 0.035 + brake * 0.07, -0.08, 0.08), 3.0 * delta)
+        suspension_phase += speed_before * delta * 0.12
+        car_visual.position.y = 0.015 * sin(suspension_phase) * clampf(speed_before / 12.0, 0.0, 1.0)
+    for wheel in wheel_nodes:
+        wheel.rotate_x(longitudinal_speed * delta / 0.39)
+    if steering_wheel:
+        steering_wheel.rotation.z = lerpf(steering_wheel.rotation.z, -steer * 0.62, 8.0 * delta)
+    if smoke_particles:
+        smoke_particles.emitting = handbrake and speed_before > 7.0 and absf(current_drift_angle) > 8.0
+    _update_skid_marks(delta, handbrake and speed_before > 8.0 and absf(current_drift_angle) > 12.0)
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
@@ -146,43 +161,98 @@ func _build_car_visual() -> void:
     _add_part(Vector3(0.52, 0.16, 0.04), Vector3(0, 0.52, 1.96), _mat(Color(0.80, 0.80, 0.70)))
     _add_part(Vector3(1.52, 0.08, 0.12), Vector3(0, 0.91, 1.82), black)
 
-    # Four tyres with simple multi-sided alloy rims.
+    # Animated low-poly wheel assemblies.
     for side in [-1.0, 1.0]:
         for z in [-1.22, 1.22]:
-            var tire := MeshInstance3D.new()
-            var tire_mesh := CylinderMesh.new()
-            tire_mesh.top_radius = 0.39
-            tire_mesh.bottom_radius = 0.39
-            tire_mesh.height = 0.24
-            tire_mesh.radial_segments = 12
-            tire.mesh = tire_mesh
-            tire.rotation.z = PI / 2.0
-            tire.position = Vector3(side * 0.91, 0.38, z)
-            tire.material_override = black
-            car_visual.add_child(tire)
+            var wheel_root := Node3D.new()
+            wheel_root.position = Vector3(side * 0.91, 0.38, z)
+            car_visual.add_child(wheel_root)
+            wheel_nodes.append(wheel_root)
+            _add_cylinder(wheel_root, 0.39, 0.24, 12, black, Vector3.ZERO)
+            _add_cylinder(wheel_root, 0.23, 0.255, 8, _mat(Color(0.58, 0.58, 0.54)), Vector3(side * 0.13, 0, 0))
+            _add_cylinder(wheel_root, 0.075, 0.27, 8, trim, Vector3(side * 0.15, 0, 0))
 
-            var rim := MeshInstance3D.new()
-            var rim_mesh := CylinderMesh.new()
-            rim_mesh.top_radius = 0.23
-            rim_mesh.bottom_radius = 0.23
-            rim_mesh.height = 0.255
-            rim_mesh.radial_segments = 8
-            rim.mesh = rim_mesh
-            rim.rotation.z = PI / 2.0
-            rim.position = Vector3(side * 0.925, 0.38, z)
-            rim.material_override = _mat(Color(0.58, 0.58, 0.54))
-            car_visual.add_child(rim)
+    # Simple cockpit with dashboard, instrument cluster, wheel and radio face.
+    _add_part(Vector3(1.30, 0.16, 0.38), Vector3(0, 0.91, -0.48), black)
+    _add_part(Vector3(0.52, 0.18, 0.12), Vector3(-0.38, 1.03, -0.60), trim)
+    _add_part(Vector3(0.34, 0.12, 0.08), Vector3(0.40, 0.99, -0.62), _mat(Color(0.18, 0.18, 0.17)))
+    steering_wheel = Node3D.new()
+    steering_wheel.position = Vector3(-0.34, 1.02, -0.18)
+    car_visual.add_child(steering_wheel)
+    var ring := MeshInstance3D.new()
+    var ring_mesh := TorusMesh.new()
+    ring_mesh.inner_radius = 0.19
+    ring_mesh.outer_radius = 0.235
+    ring.mesh = ring_mesh
+    ring.rotation.x = deg_to_rad(90)
+    ring.material_override = black
+    steering_wheel.add_child(ring)
+    _add_part(Vector3(0.035, 0.035, 0.34), Vector3(0, 0, 0), trim)
+    _add_part(Vector3(0.30, 0.09, 0.035), Vector3(0.28, 0.96, -0.70), _mat(Color(0.12, 0.28, 0.25)))
 
-            var hub := MeshInstance3D.new()
-            var hub_mesh := CylinderMesh.new()
-            hub_mesh.top_radius = 0.075
-            hub_mesh.bottom_radius = 0.075
-            hub_mesh.height = 0.27
-            hub.mesh = hub_mesh
-            hub.rotation.z = PI / 2.0
-            hub.position = Vector3(side * 0.94, 0.38, z)
-            hub.material_override = trim
-            car_visual.add_child(hub)
+    # Twin forward-facing spotlights illuminate the road.
+    for side in [-0.52, 0.52]:
+        var headlight := SpotLight3D.new()
+        headlight.position = Vector3(side, 0.72, -1.82)
+        headlight.rotation.x = deg_to_rad(-5)
+        headlight.light_color = Color(1.0, 0.88, 0.68)
+        headlight.light_energy = 5.0
+        headlight.spot_range = 48.0
+        headlight.spot_angle = 34.0
+        headlight.shadow_enabled = true
+        car_visual.add_child(headlight)
+
+    smoke_particles = GPUParticles3D.new()
+    smoke_particles.name = "RearTireSmoke"
+    smoke_particles.position = Vector3(0, 0.38, 1.25)
+    smoke_particles.amount = 48
+    smoke_particles.lifetime = 1.25
+    smoke_particles.emitting = false
+    smoke_particles.draw_pass_1 = SphereMesh.new()
+    var smoke_process := ParticleProcessMaterial.new()
+    smoke_process.direction = Vector3(0, 0.6, 1)
+    smoke_process.spread = 28.0
+    smoke_process.initial_velocity_min = 0.8
+    smoke_process.initial_velocity_max = 2.2
+    smoke_process.gravity = Vector3(0, 0.4, 0)
+    smoke_process.scale_min = 0.35
+    smoke_process.scale_max = 1.0
+    smoke_particles.process_material = smoke_process
+    car_visual.add_child(smoke_particles)
+
+func _add_cylinder(parent: Node3D, radius: float, height: float, sides: int, material: Material, pos: Vector3) -> void:
+    var node := MeshInstance3D.new()
+    var mesh := CylinderMesh.new()
+    mesh.top_radius = radius
+    mesh.bottom_radius = radius
+    mesh.height = height
+    mesh.radial_segments = sides
+    node.mesh = mesh
+    node.rotation.z = PI / 2.0
+    node.position = pos
+    node.material_override = material
+    parent.add_child(node)
+
+func _update_skid_marks(delta: float, active: bool) -> void:
+    skid_timer -= delta
+    if not active or skid_timer > 0.0:
+        return
+    skid_timer = 0.055
+    var scene := get_tree().current_scene
+    if scene == null:
+        return
+    for side in [-1.0, 1.0]:
+        var mark := MeshInstance3D.new()
+        var mesh := BoxMesh.new()
+        mesh.size = Vector3(0.16, 0.012, 0.62)
+        mark.mesh = mesh
+        mark.global_position = to_global(Vector3(side * 0.72, 0.035, 1.05))
+        mark.global_rotation.y = rotation.y
+        var mark_material := StandardMaterial3D.new()
+        mark_material.albedo_color = Color(0.035, 0.035, 0.04)
+        mark.material_override = mark_material
+        scene.add_child(mark)
+        get_tree().create_timer(18.0).timeout.connect(mark.queue_free)
 
 func _add_part(size: Vector3, pos: Vector3, material: Material, rot: Vector3 = Vector3.ZERO) -> void:
     var part := MeshInstance3D.new()
