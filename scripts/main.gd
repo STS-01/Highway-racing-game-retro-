@@ -150,14 +150,24 @@ func _build_track() -> void:
     road.material_override = _make_asphalt_material()
     add_child(road)
 
-    # One continuous concave road collider is generated from the exact same
-    # triangle mesh as the visible asphalt. No separate box tiles or seams.
-    var road_body := StaticBody3D.new()
-    road_body.name = "ContinuousRoadCollision"
-    var road_shape := CollisionShape3D.new()
-    road_shape.shape = road.mesh.create_trimesh_shape()
-    road_body.add_child(road_shape)
-    add_child(road_body)
+    # Use overlapping, tangent-aligned road collision slabs. A single
+    # concave trimesh can be unreliable for a CharacterBody3D on long,
+    # tightly-curved roads; these slabs overlap so there are no gaps.
+    for i in range(track_points.size() - 1):
+        var a: Vector3 = track_points[i]
+        var b: Vector3 = track_points[i + 1]
+        var direction := b - a
+        var midpoint := (a + b) * 0.5 - Vector3.UP * 0.12
+        var road_body := StaticBody3D.new()
+        road_body.name = "RoadCollisionSegment"
+        road_body.position = midpoint
+        road_body.look_at(midpoint + direction, Vector3.UP)
+        var road_shape := CollisionShape3D.new()
+        var slab := BoxShape3D.new()
+        slab.size = Vector3(8.15, 0.50, direction.length() + 0.55)
+        road_shape.shape = slab
+        road_body.add_child(road_shape)
+        add_child(road_body)
 
     # Continuous edge markings use the same smoothed centerline and offset frame.
     var left_edge := _offset_track(track_points, 3.78, 0.205)
@@ -616,10 +626,14 @@ func _material(color: Color) -> StandardMaterial3D:
 func _build_player() -> void:
     player = CharacterBody3D.new()
     player.set_script(CAR_SCRIPT)
-    var start_point := track_points[0] if not track_points.is_empty() else Vector3.ZERO
-    player.position = start_point + Vector3(0, 1.0, 10.0)
+
+    # Spawn directly over the road centreline, not ten metres beyond its end.
+    # A tiny lift lets the suspension settle onto the road on the first physics tick.
+    var spawn_index := mini(2, maxi(track_points.size() - 2, 0))
+    var start_point := track_points[spawn_index] if not track_points.is_empty() else Vector3.ZERO
+    player.position = start_point + Vector3.UP * 0.035
     if track_points.size() > 1:
-        var start_tangent := (track_points[1] - track_points[0]).normalized()
+        var start_tangent := (track_points[spawn_index + 1] - track_points[spawn_index]).normalized()
         player.rotation.y = atan2(-start_tangent.x, -start_tangent.z)
     add_child(player)
 
