@@ -1,20 +1,21 @@
 extends CharacterBody3D
-## Custom arcade-physics controller. Tune the drift response here.
+## Custom arcade vehicle controller using world momentum + local tire grip.
+## Handbrake lowers lateral grip so the body can rotate while momentum carries on.
 
-@export var acceleration := 23.0
-@export var reverse_acceleration := 11.0
+@export var acceleration := 20.0
+@export var reverse_acceleration := 9.0
 @export var max_speed := 42.0
-@export var brake_strength := 30.0
-@export var steering_rate := 1.9
-@export var normal_lateral_grip := 8.5
-@export var handbrake_lateral_grip := 2.0
+@export var brake_strength := 28.0
+@export var rolling_drag := 1.8
+@export var steering_rate := 1.35
+@export var normal_lateral_grip := 15.0
+@export var handbrake_lateral_grip := 2.6
+@export var gravity := 24.0
 
-var forward_speed := 0.0
-var lateral_speed := 0.0
-var vertical_speed := 0.0
 var camera_mode := 0
 var cameras: Array[Camera3D] = []
 var car_visual: Node3D
+var current_drift_angle := 0.0
 
 func _ready() -> void:
     _build_car_visual()
@@ -26,46 +27,67 @@ func _physics_process(delta: float) -> void:
     var steer := Input.get_action_strength("steer_right") - Input.get_action_strength("steer_left")
     var handbrake := Input.is_action_pressed("handbrake")
 
+    var old_basis := global_transform.basis
+    var local_velocity := old_basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+    var longitudinal_speed := -local_velocity.z
+
     if throttle > 0.0:
-        forward_speed = move_toward(forward_speed, max_speed, acceleration * throttle * delta)
+        local_velocity.z -= acceleration * throttle * delta
     elif brake > 0.0:
-        if forward_speed > 1.0:
-            forward_speed = move_toward(forward_speed, 0.0, brake_strength * brake * delta)
+        if longitudinal_speed > 1.0:
+            local_velocity.z += brake_strength * brake * delta
         else:
-            forward_speed = move_toward(forward_speed, -max_speed * 0.35, reverse_acceleration * brake * delta)
+            local_velocity.z = move_toward(local_velocity.z, max_speed * 0.35, reverse_acceleration * brake * delta)
     else:
-        forward_speed = move_toward(forward_speed, 0.0, 2.2 * delta)
+        local_velocity.z = move_toward(local_velocity.z, 0.0, rolling_drag * delta)
 
-    var speed_ratio := clampf(absf(forward_speed) / max_speed, 0.0, 1.0)
-    var grip := handbrake_lateral_grip if handbrake else normal_lateral_grip
-    lateral_speed = move_toward(lateral_speed, 0.0, grip * delta * (0.35 + speed_ratio))
-    lateral_speed += -steer * forward_speed * 0.035 * delta
+    longitudinal_speed = -local_velocity.z
+    var speed_ratio := clampf(absf(longitudinal_speed) / max_speed, 0.0, 1.0)
 
-    var yaw_factor := clampf(absf(forward_speed) / 7.0, 0.0, 1.0)
-    var yaw_rate := -steer * steering_rate * yaw_factor
-    if handbrake and speed_ratio > 0.15:
-        yaw_rate *= 1.45
-        lateral_speed += -steer * speed_ratio * 3.2 * delta
+    # Preserve world momentum while the chassis rotates, generating a natural slip angle.
+    var world_momentum := old_basis * local_velocity
+    var direction_sign := signf(longitudinal_speed)
+    var steering_factor := clampf(absf(longitudinal_speed) / 18.0, 0.0, 1.0)
+    var yaw_rate := -steer * steering_rate * steering_factor * direction_sign
+    if handbrake and speed_ratio > 0.12:
+        yaw_rate *= 1.32
     rotation.y += yaw_rate * delta
 
-    var local_velocity := Vector3(lateral_speed, 0.0, -forward_speed)
-    var world_velocity := global_transform.basis * local_velocity
-    velocity.x = world_velocity.x
-    velocity.z = world_velocity.z
-    velocity.y = vertical_speed
-    if not is_on_floor():
-        vertical_speed -= 24.0 * delta
+    var new_local_velocity := global_transform.basis.inverse() * world_momentum
+
+    # Tire grip pulls lateral velocity toward zero. Handbrake lowers that grip,
+    # letting the car rotate around its existing momentum; countersteer controls recovery.
+    var lateral_grip := handbrake_lateral_grip if handbrake else normal_lateral_grip
+    new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, lateral_grip * delta)
+
+    current_drift_angle = rad_to_deg(atan2(
+        new_local_velocity.x,
+        maxf(absf(new_local_velocity.z), 0.1)
+    ))
+
+    var updated_world_velocity := global_transform.basis * new_local_velocity
+    velocity.x = updated_world_velocity.x
+    velocity.z = updated_world_velocity.z
+
+    if is_on_floor():
+        velocity.y = -0.5
     else:
-        vertical_speed = -0.5
+        velocity.y -= gravity * delta
     move_and_slide()
 
     if car_visual:
-        var slip := clampf(lateral_speed / 18.0, -0.22, 0.22)
-        car_visual.rotation.z = lerpf(car_visual.rotation.z, -slip, 5.0 * delta)
+        var visual_slip := clampf(current_drift_angle / 45.0, -1.0, 1.0)
+        car_visual.rotation.z = lerpf(car_visual.rotation.z, -visual_slip * 0.10, 5.0 * delta)
         car_visual.rotation.x = lerpf(car_visual.rotation.x, 0.0, 4.0 * delta)
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
+
+func get_speed_kmh() -> float:
+    return Vector2(velocity.x, velocity.z).length() * 3.6
+
+func get_drift_angle_degrees() -> float:
+    return current_drift_angle
 
 func _build_car_visual() -> void:
     var collision := CollisionShape3D.new()
