@@ -102,33 +102,33 @@ func _build_car_visual() -> void:
 
     var body := MeshInstance3D.new()
     var body_mesh := BoxMesh.new()
-    body_mesh.size = Vector3(1.85, 0.55, 3.75)
+    body_mesh.size = Vector3(1.72, 0.48, 3.65)
     body.mesh = body_mesh
-    body.position.y = 0.55
+    body.position.y = 0.50
     body.material_override = _mat(Color(0.88, 0.86, 0.78))
     car_visual.add_child(body)
 
     var hood := MeshInstance3D.new()
     var hood_mesh := BoxMesh.new()
-    hood_mesh.size = Vector3(1.72, 0.22, 1.05)
+    hood_mesh.size = Vector3(1.62, 0.16, 1.08)
     hood.mesh = hood_mesh
-    hood.position = Vector3(0, 0.82, -1.18)
+    hood.position = Vector3(0, 0.76, -1.18)
     hood.material_override = _mat(Color(0.92, 0.90, 0.82))
     car_visual.add_child(hood)
 
     var rear_deck := MeshInstance3D.new()
     var deck_mesh := BoxMesh.new()
-    deck_mesh.size = Vector3(1.72, 0.20, 0.62)
+    deck_mesh.size = Vector3(1.62, 0.16, 0.62)
     rear_deck.mesh = deck_mesh
-    rear_deck.position = Vector3(0, 0.82, 1.48)
+    rear_deck.position = Vector3(0, 0.76, 1.48)
     rear_deck.material_override = _mat(Color(0.82, 0.80, 0.72))
     car_visual.add_child(rear_deck)
 
     var cabin := MeshInstance3D.new()
     var cabin_mesh := BoxMesh.new()
-    cabin_mesh.size = Vector3(1.45, 0.58, 1.75)
+    cabin_mesh.size = Vector3(1.38, 0.58, 1.68)
     cabin.mesh = cabin_mesh
-    cabin.position = Vector3(0, 1.05, 0.15)
+    cabin.position = Vector3(0, 0.98, 0.12)
     cabin.material_override = _mat(Color(0.035, 0.075, 0.11))
     car_visual.add_child(cabin)
 
@@ -148,12 +148,12 @@ func _build_car_visual() -> void:
     rear_glass.material_override = _mat(Color(0.10, 0.16, 0.21))
     car_visual.add_child(rear_glass)
 
-    for x in [-0.95, 0.95]:
-        for z in [-1.25, 1.25]:
+    for x in [-1.02, 1.02]:
+        for z in [-1.18, 1.18]:
             var wheel := MeshInstance3D.new()
             var wheel_mesh := CylinderMesh.new()
-            wheel_mesh.top_radius = 0.38
-            wheel_mesh.bottom_radius = 0.38
+            wheel_mesh.top_radius = 0.40
+            wheel_mesh.bottom_radius = 0.40
             wheel_mesh.height = 0.22
             wheel.mesh = wheel_mesh
             wheel.rotation.z = PI / 2.0
@@ -168,9 +168,36 @@ func _build_car_visual() -> void:
             hub_mesh.height = 0.235
             hub.mesh = hub_mesh
             hub.rotation.z = PI / 2.0
-            hub.position = Vector3(x * 1.01, 0.38, z)
+            hub.position = Vector3(x * 1.025, 0.38, z)
             hub.material_override = _mat(Color(0.62, 0.62, 0.58))
             car_visual.add_child(hub)
+
+    # Rear bumper, tail lamps and plate make the back of the coupe readable
+    # from the chase camera rather than looking like a plain rectangular block.
+    var rear_bumper := MeshInstance3D.new()
+    var bumper_mesh := BoxMesh.new()
+    bumper_mesh.size = Vector3(1.78, 0.18, 0.16)
+    rear_bumper.mesh = bumper_mesh
+    rear_bumper.position = Vector3(0, 0.34, 1.88)
+    rear_bumper.material_override = _mat(Color(0.18, 0.18, 0.19))
+    car_visual.add_child(rear_bumper)
+
+    for x in [-0.58, 0.58]:
+        var tail_lamp := MeshInstance3D.new()
+        var tail_mesh := BoxMesh.new()
+        tail_mesh.size = Vector3(0.48, 0.20, 0.07)
+        tail_lamp.mesh = tail_mesh
+        tail_lamp.position = Vector3(x, 0.59, 1.87)
+        tail_lamp.material_override = _mat(Color(0.72, 0.035, 0.025))
+        car_visual.add_child(tail_lamp)
+
+    var plate := MeshInstance3D.new()
+    var plate_mesh := BoxMesh.new()
+    plate_mesh.size = Vector3(0.48, 0.16, 0.035)
+    plate.mesh = plate_mesh
+    plate.position = Vector3(0, 0.52, 1.91)
+    plate.material_override = _mat(Color(0.82, 0.82, 0.72))
+    car_visual.add_child(plate)
 
     for x in [-0.58, 0.58]:
         var lamp := MeshInstance3D.new()
