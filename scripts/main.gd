@@ -120,24 +120,13 @@ func _build_track() -> void:
     road.material_override = _make_asphalt_material()
     add_child(road)
 
-    # Use overlapping, tangent-aligned road collision slabs. A single
-    # concave trimesh can be unreliable for a CharacterBody3D on long,
-    # tightly-curved roads; these slabs overlap so there are no gaps.
-    for i in range(0, track_points.size() - 1, 2):
-        var a: Vector3 = track_points[i]
-        var b: Vector3 = track_points[mini(i + 2, track_points.size() - 1)]
-        var direction := b - a
-        var midpoint := (a + b) * 0.5 - Vector3.UP * 0.13
-        var road_body := StaticBody3D.new()
-        road_body.name = "RoadCollisionSegment"
-        road_body.position = midpoint
-        add_child(road_body)
-        road_body.look_at(midpoint + direction, Vector3.UP)
-        var road_shape := CollisionShape3D.new()
-        var slab := BoxShape3D.new()
-        slab.size = Vector3(8.15, 0.50, direction.length() + 0.55)
-        road_shape.shape = slab
-        road_body.add_child(road_shape)
+    # Use the visible road surface for collision, without raised slab ends.
+    var road_body := StaticBody3D.new()
+    road_body.name = "ContinuousRoadCollision"
+    var road_shape := CollisionShape3D.new()
+    road_shape.shape = road.mesh.create_trimesh_shape()
+    road_body.add_child(road_shape)
+    add_child(road_body)
 
     # Continuous edge markings use the same smoothed centerline and offset frame.
     var left_edge := _offset_track(track_points, 3.78, 0.14)
@@ -398,7 +387,7 @@ func _build_guardrails(points: Array[Vector3]) -> void:
     # Continuous swept rail surfaces follow the exact same curve as the road.
     # Their collision boxes overlap so a fast-moving car cannot slip through joints.
     for side_sign in [-1.0, 1.0]:
-        var rail_path := _offset_track(points, side_sign * 4.65, 1.02)
+        var rail_path := _offset_track(points, side_sign * 4.65, 0.65)
         var rail_visual := MeshInstance3D.new()
         rail_visual.name = "ContinuousGuardrailVisual"
         rail_visual.mesh = _make_guardrail_beam_mesh(rail_path, 0.34, 0.22)
@@ -412,16 +401,17 @@ func _build_guardrails(points: Array[Vector3]) -> void:
             var midpoint := (a + b) * 0.5
             var body := StaticBody3D.new()
             body.name = "GuardrailCollision"
+            body.add_to_group("guardrails")
             body.transform = Transform3D(Basis.looking_at(direction, Vector3.UP), midpoint)
             add_child(body)
             var collision := CollisionShape3D.new()
             var shape := BoxShape3D.new()
-            shape.size = Vector3(0.34, 0.62, direction.length() + 0.42)
+            shape.size = Vector3(0.34, 0.34, direction.length() + 0.42)
             collision.shape = shape
             body.add_child(collision)
 
         for i in range(0, rail_path.size(), 5):
-            _add_post(rail_path[i] - Vector3.UP * 0.98, Color(0.43, 0.46, 0.49))
+            _add_post(rail_path[i] - Vector3.UP * 0.65, Color(0.43, 0.46, 0.49), 0.65)
 
 func _make_guardrail_beam_mesh(path: Array[Vector3], rail_height: float, rail_thickness: float) -> ArrayMesh:
     # Four vertices per sample create a continuous rectangular beam rather
@@ -519,19 +509,20 @@ func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> Arra
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
     return mesh
 
-func _add_post(pos: Vector3, color: Color) -> void:
+func _add_post(pos: Vector3, color: Color, height: float = 0.96) -> void:
     var body := StaticBody3D.new()
     body.name = "GuardrailPost"
-    body.position = pos + Vector3.UP * 0.48
+    body.add_to_group("guardrails")
+    body.position = pos + Vector3.UP * height * 0.5
     var mesh := MeshInstance3D.new()
     var box := BoxMesh.new()
-    box.size = Vector3(0.14, 0.96, 0.14)
+    box.size = Vector3(0.14, height, 0.14)
     mesh.mesh = box
     mesh.material_override = _material(color)
     body.add_child(mesh)
     var collision := CollisionShape3D.new()
     var shape := BoxShape3D.new()
-    shape.size = Vector3(0.18, 0.98, 0.18)
+    shape.size = Vector3(0.18, height, 0.18)
     collision.shape = shape
     body.add_child(collision)
     add_child(body)
