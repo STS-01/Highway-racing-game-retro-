@@ -43,7 +43,10 @@ func _build_environment() -> void:
     env.sky.sky_material = sky_mat
     env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
     env.ambient_light_color = Color(0.38, 0.40, 0.52)
-    env.ambient_light_energy = 0.85
+    env.ambient_light_energy = 0.72
+    env.fog_enabled = true
+    env.fog_light_color = Color(0.12, 0.14, 0.20)
+    env.fog_density = 0.006
     world.environment = env
     add_child(world)
 
@@ -119,6 +122,43 @@ func _build_track() -> void:
         var x := 16.0 + sin(float(i) * 1.7) * 5.0
         _add_tree(Vector3(x, 0, z))
         _add_tree(Vector3(-17.0 + cos(float(i) * 1.3) * 5.0, 0, z - 8.0))
+
+    # Layered low-poly mountain ridges frame the pass.
+    for i in range(15):
+        var z := 22.0 - float(i) * 10.5
+        _add_mountain(Vector3(-48.0 - sin(i * 0.7) * 8.0, -1.0, z), 18.0 + float(i % 4) * 5.0, 28.0 + float(i % 3) * 8.0)
+        _add_mountain(Vector3(49.0 + cos(i * 0.8) * 7.0, -1.0, z - 5.0), 20.0 + float(i % 5) * 4.0, 32.0 + float(i % 4) * 7.0)
+
+    # Continuous segmented guardrails along both sides of the route.
+    for i in range(points.size() - 1):
+        var a := points[i]
+        var b := points[i + 1]
+        var side := Vector3.UP.cross((b - a).normalized()).normalized()
+        for sign in [-1.0, 1.0]:
+            _add_guardrail(a + side * sign * 4.8, b + side * sign * 4.8)
+
+func _add_mountain(pos: Vector3, radius: float, height: float) -> void:
+    var mountain := MeshInstance3D.new()
+    var mesh := CylinderMesh.new()
+    mesh.top_radius = 0.4
+    mesh.bottom_radius = radius
+    mesh.height = height
+    mesh.radial_segments = 7
+    mountain.mesh = mesh
+    mountain.position = pos + Vector3.UP * height * 0.5
+    mountain.rotation.y = randf() * TAU
+    mountain.material_override = _material(Color(0.055, 0.075, 0.105))
+    add_child(mountain)
+
+func _add_guardrail(a: Vector3, b: Vector3) -> void:
+    var rail := MeshInstance3D.new()
+    var mesh := BoxMesh.new()
+    mesh.size = Vector3(0.18, 0.22, a.distance_to(b) + 0.35)
+    rail.mesh = mesh
+    rail.position = (a + b) * 0.5 + Vector3.UP * 0.88
+    rail.look_at(b + Vector3.UP * 0.88, Vector3.UP)
+    rail.material_override = _material(Color(0.48, 0.51, 0.54))
+    add_child(rail)
 
 func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> ArrayMesh:
     var vertices := PackedVector3Array()
@@ -204,12 +244,14 @@ func _add_tree(pos: Vector3) -> void:
     trunk.material_override = _material(Color(0.16, 0.10, 0.075))
     add_child(trunk)
     var crown := MeshInstance3D.new()
-    var cone := SphereMesh.new()
-    cone.radius = 1.35
+    var cone := CylinderMesh.new()
+    cone.top_radius = 0.0
+    cone.bottom_radius = 1.15
     cone.height = 2.8
+    cone.radial_segments = 7
     crown.mesh = cone
     crown.position = pos + Vector3.UP * 3.0
-    crown.material_override = _material(Color(0.055, 0.19, 0.12))
+    crown.material_override = _material(Color(0.045, 0.13, 0.09))
     add_child(crown)
 
 func _material(color: Color) -> StandardMaterial3D:
