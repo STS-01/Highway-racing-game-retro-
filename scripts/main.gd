@@ -120,7 +120,8 @@ func _build_track() -> void:
         for step in range(traverse_steps + 1):
             var t := float(step) / float(traverse_steps)
             var z := lerpf(start_z, end_z, t)
-            var point := Vector3(lane_x, elevation, z)
+            var gentle_sweep := sin(PI * t) * sin(PI * t) * 8.0 * (1.0 if row % 2 == 0 else -1.0)
+            var point := Vector3(lane_x + gentle_sweep, elevation, z)
             if anchors.is_empty() or anchors[anchors.size() - 1].distance_to(point) > 0.1:
                 anchors.append(point)
             if step < traverse_steps:
@@ -227,8 +228,8 @@ func _add_hairpin_apex_markers(points: Array[Vector3]) -> void:
             var marker_mesh := BoxMesh.new()
             marker_mesh.size = Vector3(0.16, 0.85, 0.12)
             marker.mesh = marker_mesh
-            var lateral := -2.7 + float(marker_index) * 1.35
-            marker.position = apex + side * lateral + Vector3.UP * 0.8
+            var along_curve := -2.8 + float(marker_index) * 1.4
+            marker.position = apex + side * 5.55 + tangent * along_curve + Vector3.UP * 1.0
             marker.look_at(marker.position + tangent, Vector3.UP)
             marker.material_override = _material(Color(0.88, 0.16, 0.12) if marker_index % 2 == 0 else Color(0.88, 0.88, 0.78))
             add_child(marker)
@@ -290,6 +291,9 @@ func _add_finish_line(pos: Vector3) -> void:
     add_child(marker)
     var arch := Node3D.new()
     arch.position = pos
+    if track_points.size() > 1:
+        var finish_tangent := (track_points[track_points.size() - 1] - track_points[track_points.size() - 2]).normalized()
+        arch.look_at(pos + finish_tangent, Vector3.UP)
     add_child(arch)
     _add_roadside_post(arch, Vector3(-4.0, 0.0, 0.0), 5.0)
     _add_roadside_post(arch, Vector3(4.0, 0.0, 0.0), 5.0)
@@ -612,7 +616,11 @@ func _material(color: Color) -> StandardMaterial3D:
 func _build_player() -> void:
     player = CharacterBody3D.new()
     player.set_script(CAR_SCRIPT)
-    player.position = Vector3(0, 1.0, 11)
+    var start_point := track_points[0] if not track_points.is_empty() else Vector3.ZERO
+    player.position = start_point + Vector3(0, 1.0, 10.0)
+    if track_points.size() > 1:
+        var start_tangent := (track_points[1] - track_points[0]).normalized()
+        player.rotation.y = atan2(-start_tangent.x, -start_tangent.z)
     add_child(player)
 
 func _build_weather() -> void:
