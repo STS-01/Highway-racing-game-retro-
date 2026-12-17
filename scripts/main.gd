@@ -165,6 +165,7 @@ func _build_track() -> void:
         var road_body := StaticBody3D.new()
         road_body.name = "RoadCollisionSegment"
         road_body.position = midpoint
+        add_child(road_body)
         road_body.look_at(midpoint + direction, Vector3.UP)
         var road_shape := CollisionShape3D.new()
         var slab := BoxShape3D.new()
