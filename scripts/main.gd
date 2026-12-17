@@ -319,6 +319,30 @@ func _build_hud() -> void:
     )
     hud.add_child(start)
 
+    var radio_button := Button.new()
+    radio_button.name = "RadioButton"
+    radio_button.text = "RADIO: OFF (R)"
+    radio_button.position = Vector2(24, 218)
+    radio_button.pressed.connect(_toggle_radio)
+    hud.add_child(radio_button)
+
+func _toggle_radio() -> void:
+    if not is_instance_valid(player):
+        return
+    var enabled: bool = player.toggle_radio()
+    var button := hud.get_node_or_null("RadioButton") as Button
+    if button:
+        if player.has_radio_track():
+            button.text = "RADIO: ON" if enabled else "RADIO: OFF"
+        else:
+            button.text = "RADIO: NO TRACK (add audio/radio_track.ogg)"
+            if enabled:
+                player.toggle_radio()
+
+func _unhandled_input(event: InputEvent) -> void:
+    if event is InputEventKey and event.pressed and event.keycode == KEY_R:
+        _toggle_radio()
+
 func _update_timer() -> void:
     var label := hud.get_node_or_null("Timer") as Label
     if label:
