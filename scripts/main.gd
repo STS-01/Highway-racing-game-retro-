@@ -21,6 +21,8 @@ func _process(delta: float) -> void:
     _update_vehicle_telemetry()
     if rain_particles and is_instance_valid(player):
         rain_particles.global_position = player.global_position + Vector3(0, 17, 0)
+    if Input.is_action_just_pressed("toggle_racing_line"):
+        $RacingLine.visible = not $RacingLine.visible
     if race_started:
         timer = maxf(0.0, timer - delta)
         _update_timer()
@@ -81,7 +83,7 @@ func _build_environment() -> void:
     var plane := PlaneMesh.new()
     # The course descends over many kilometres. A high, flat ground plane
     # intersects the lower switchbacks and visually buries the road.
-    plane.size = Vector2(2400, 2400)
+    plane.size = Vector2(32000, 32000)
     ground.mesh = plane
     ground.position.y = -120.0
     var ground_mat := StandardMaterial3D.new()
@@ -97,49 +99,13 @@ func _build_environment() -> void:
     ground_body.position = Vector3(0, -120.5, 0)
     var ground_collision := CollisionShape3D.new()
     var ground_shape := BoxShape3D.new()
-    ground_shape.size = Vector3(2400, 1.0, 2400)
+    ground_shape.size = Vector3(32000, 1.0, 32000)
     ground_collision.shape = ground_shape
     ground_body.add_child(ground_collision)
     add_child(ground_body)
 
 func _build_track() -> void:
-    # Each traverse occupies its own hillside strip, one turn diameter apart.
-    var apex_indices: Array[int] = []
-    const SUBDIVISIONS := 3
-    var anchors: Array[Vector3] = []
-    var lane_half_width := 54.0
-    var traverse_length := 860.0
-    var traverse_steps := 100
-    var hairpin_steps := 20
-    var elevation := 0.0
-
-    for row in range(9):
-        var lane_x := (row - 4) * 2.0 * lane_half_width
-        var start_z := 0.0 if row % 2 == 0 else -traverse_length
-        var end_z := -traverse_length if row % 2 == 0 else 0.0
-        for step in range(traverse_steps + 1):
-            var t := float(step) / float(traverse_steps)
-            var z := lerpf(start_z, end_z, t)
-            var gentle_sweep := sin(PI * t) * sin(PI * t) * 8.0 * (1.0 if row % 2 == 0 else -1.0)
-            if step > 0 or row == 0:
-                anchors.append(Vector3(lane_x + gentle_sweep, elevation, z))
-            if step < traverse_steps:
-                elevation -= (traverse_length / traverse_steps) * 0.0032
-        if row < 8:
-            # Advance east on both turns. The last sample starts the next row.
-            var turn_sign := -1.0 if row % 2 == 0 else 1.0
-            for step in range(1, hairpin_steps + 1):
-                var angle := PI * step / hairpin_steps
-                elevation -= PI * lane_half_width / hairpin_steps * 0.0032
-                if step * 2 == hairpin_steps:
-                    apex_indices.append(anchors.size() * SUBDIVISIONS)
-                anchors.append(Vector3(
-                    lane_x + lane_half_width * (1.0 - cos(angle)),
-                    elevation,
-                    end_z + turn_sign * lane_half_width * sin(angle)
-                ))
-
-    track_points = _smooth_path(anchors, SUBDIVISIONS)
+    track_points = _generate_route()
 
     # The verge shares the road frame and supports scenery out to 34 m.
     var terrain := MeshInstance3D.new()
@@ -157,9 +123,9 @@ func _build_track() -> void:
     # Use overlapping, tangent-aligned road collision slabs. A single
     # concave trimesh can be unreliable for a CharacterBody3D on long,
     # tightly-curved roads; these slabs overlap so there are no gaps.
-    for i in range(track_points.size() - 1):
+    for i in range(0, track_points.size() - 1, 2):
         var a: Vector3 = track_points[i]
-        var b: Vector3 = track_points[i + 1]
+        var b: Vector3 = track_points[mini(i + 2, track_points.size() - 1)]
         var direction := b - a
         var midpoint := (a + b) * 0.5 - Vector3.UP * 0.13
         var road_body := StaticBody3D.new()
@@ -198,48 +164,85 @@ func _build_track() -> void:
 
     _build_guardrails(track_points)
     _scatter_terrain()
-    _add_hairpin_apex_markers(track_points, apex_indices)
+    _build_racing_line()
 
     # Finish gantry / line at the far end of the route.
     finish_position = track_points[track_points.size() - 1]
     _add_finish_line(finish_position)
     _add_start_line(track_points[0])
 
-    # Japanese mountain-pass details distributed along the extended route.
-    for i in range(240):
-        var index := randi_range(0, track_points.size() - 1)
+    # Deterministic scenery follows the route without blocking the carriageway.
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 4172
+    for i in range(440):
+        var index := rng.randi_range(0, track_points.size() - 2)
         var center := track_points[index]
-        var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
+        var tangent := (track_points[index + 1] - center).normalized()
         var side := Vector3.UP.cross(tangent).normalized()
-        var sign := -1.0 if i % 2 == 0 else 1.0
-        var tree_pos := center + side * sign * randf_range(10.0, 34.0)
-        _add_tree(Vector3(tree_pos.x, center.y, tree_pos.z))
-    for i in range(72):
-        var sample := floori(float(i) * (track_points.size() - 1) / 72.0)
-        var center := track_points[sample]
-        var tangent := (track_points[sample + 1] - center).normalized()
-        var side := Vector3.UP.cross(tangent).normalized()
-        # Place mountain bases outside the driving corridor, including bends.
-        var flank := -1.0 if i % 2 == 0 else 1.0
-        _add_mountain(Vector3(flank * 493.0, center.y - 21.0, center.z), randf_range(48.0, 54.0), randf_range(75.0, 110.0))
+        var sign := 1.0 if i % 2 == 0 else -1.0
+        var tree_pos := center + side * sign * rng.randf_range(11.0, 34.0)
+        _add_tree(tree_pos)
+    for i in range(100):
+        var index := floori(float(i) * (track_points.size() - 2) / 100.0)
+        var center := track_points[index]
+        var side := Vector3.UP.cross(track_points[index + 1] - center).normalized()
+        var sign := 1.0 if i % 2 == 0 else -1.0
+        var mountain_base := center + side * sign * 130.0 - Vector3.UP * 28.0
+        # Reject peaks whose footprint would intersect another stretch of road.
+        if _distance_to_route(mountain_base) > 65.0:
+            _add_mountain(mountain_base, 42.0, rng.randf_range(50.0, 85.0))
         if i % 3 == 0:
-            _add_japanese_road_sign(center + side * 6.6, tangent, i)
+            _add_japanese_road_sign(center + side * sign * 6.6, track_points[index + 1] - center, i)
 
-func _add_hairpin_apex_markers(points: Array[Vector3], apex_indices: Array[int]) -> void:
-    for best_index in apex_indices:
-        var apex: Vector3 = points[best_index]
-        var tangent := (points[min(best_index + 2, points.size() - 1)] - points[max(best_index - 2, 0)]).normalized()
-        var side := Vector3.UP.cross(tangent).normalized()
-        for marker_index in range(5):
-            var marker := MeshInstance3D.new()
-            var marker_mesh := BoxMesh.new()
-            marker_mesh.size = Vector3(0.16, 0.85, 0.12)
-            marker.mesh = marker_mesh
-            var along_curve := -2.8 + float(marker_index) * 1.4
-            marker.position = apex + side * (5.55 if apex.z < 0.0 else -5.55) + tangent * along_curve + Vector3.UP * 1.0
-            add_child(marker)
-            marker.look_at(marker.position + tangent, Vector3.UP)
-            marker.material_override = _material(Color(0.88, 0.16, 0.12) if marker_index % 2 == 0 else Color(0.88, 0.88, 0.78))
+func _generate_route() -> Array[Vector3]:
+    # Integrate a varying heading and grade in 5 m steps. Each step has
+    # exactly that 3D length, so the measured centerline is 15,000 m.
+    var points: Array[Vector3] = [Vector3.ZERO]
+    var pos := Vector3.ZERO
+    const STEP := 5.0
+    for i in range(3000):
+        var s := (float(i) + 0.5) * STEP
+        var heading := deg_to_rad(42.0 * sin(s / 410.0) + 22.0 * sin(s / 173.0 + 0.8) + 8.0 * sin(s / 67.0 + 1.6))
+        var bend_centers := [1100.0, 3100.0, 5400.0, 7900.0, 10400.0, 12900.0]
+        for j in range(bend_centers.size()):
+            var u: float = (s - bend_centers[j]) / 85.0
+            heading += deg_to_rad((26.0 if j % 2 == 0 else -26.0) * exp(-u * u))
+        var grade := 30.0 / 950.0 * cos(s / 950.0) + 12.0 / 340.0 * cos(s / 340.0) + 3.0 / 130.0 * cos(s / 130.0)
+        var direction := Vector3(sin(heading), grade, -cos(heading)).normalized()
+        pos += direction * STEP
+        points.append(pos)
+    return points
+
+func _distance_to_route(pos: Vector3) -> float:
+    var nearest := INF
+    for i in range(0, track_points.size(), 4):
+        var p := track_points[i]
+        nearest = minf(nearest, Vector2(pos.x - p.x, pos.z - p.z).length())
+    return nearest
+
+func _build_racing_line() -> void:
+    # A selectable driving guide stays within the left-hand lane and shifts
+    # gently toward the inside of bends using the local change in heading.
+    var guide: Array[Vector3] = []
+    for i in range(track_points.size()):
+        var before := maxi(0, i - 6)
+        var after := mini(track_points.size() - 1, i + 6)
+        var incoming := (track_points[i] - track_points[before]).normalized() if i > 0 else (track_points[1] - track_points[0]).normalized()
+        var outgoing := (track_points[after] - track_points[i]).normalized() if i < track_points.size() - 1 else incoming
+        var side := Vector3.UP.cross((incoming + outgoing).normalized()).normalized()
+        var bend := incoming.cross(outgoing).y
+        var offset := 1.75 + clampf(bend * 5.0, -1.0, 1.0)
+        guide.append(track_points[i] + side * offset + Vector3.UP * 0.155)
+    var line := MeshInstance3D.new()
+    line.name = "RacingLine"
+    line.mesh = _make_ribbon(guide, 0.13, 0.0)
+    var mat := StandardMaterial3D.new()
+    mat.albedo_color = Color(0.12, 0.75, 0.72, 0.75)
+    mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    line.material_override = mat
+    line.visible = false
+    add_child(line)
 
 func _smooth_path(anchors: Array[Vector3], subdivisions: int) -> Array[Vector3]:
     var result: Array[Vector3] = []
@@ -402,9 +405,9 @@ func _build_guardrails(points: Array[Vector3]) -> void:
         rail_visual.material_override = _material(Color(0.55, 0.60, 0.65))
         add_child(rail_visual)
 
-        for i in range(rail_path.size() - 1):
+        for i in range(0, rail_path.size() - 1, 2):
             var a: Vector3 = rail_path[i]
-            var b: Vector3 = rail_path[i + 1]
+            var b: Vector3 = rail_path[mini(i + 2, rail_path.size() - 1)]
             var direction := b - a
             var midpoint := (a + b) * 0.5
             var body := StaticBody3D.new()
@@ -643,7 +646,7 @@ func _build_hud() -> void:
     help.position = Vector2(24, 58)
     help.add_theme_font_size_override("font_size", 15)
     help.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
-    help.text = "WASD / ARROWS DRIVE   SPACE HANDBRAKE   C CAMERA   H HEADLIGHTS"
+    help.text = "WASD / ARROWS DRIVE   SPACE HANDBRAKE   C CAMERA   H HEADLIGHTS   L RACING LINE"
     hud.add_child(help)
 
     var speed_label := Label.new()
