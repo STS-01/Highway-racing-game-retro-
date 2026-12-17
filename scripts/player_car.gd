@@ -152,7 +152,8 @@ func _build_car_visual() -> void:
     var shape := BoxShape3D.new()
     shape.size = Vector3(1.78, 0.88, 3.85)
     collision.shape = shape
-    collision.position.y = 0.48
+    # Align the chassis collision bottom with the visual tyre contact height.
+    collision.position.y = 0.44
     add_child(collision)
 
     car_visual = Node3D.new()
