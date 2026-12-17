@@ -86,8 +86,10 @@ func _build_track() -> void:
     var road := MeshInstance3D.new()
     road.mesh = road_mesh
     var road_mat := StandardMaterial3D.new()
-    road_mat.albedo_color = Color(0.12, 0.13, 0.15)
+    road_mat.albedo_color = Color(0.22, 0.24, 0.27)
     road_mat.roughness = 0.95
+    road_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    road_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
     road.material_override = road_mat
     add_child(road)
 
