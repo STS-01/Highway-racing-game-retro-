@@ -63,3 +63,15 @@ The vehicle and environment meshes in this prototype are generated from original
 - Weight transfer is currently visual/arcade feedback, not a full four-wheel suspension simulation.
 - Radio playback is wired for a local OGG track; no copyrighted music is bundled.
 - Headlight spotlights and particle effects should be performance-tested in the target renderer.
+
+
+## Touge course and collision update
+- Replaced the short route with a long procedural mountain pass built from Catmull-Rom-smoothed centerline samples.
+- The route is designed for a race with a 15-minute countdown and a finish trigger at the far end.
+- Road deck collision is generated in short sections along the smoothed centerline.
+- Guardrails now use matching StaticBody3D / BoxShape3D collision segments and collision-enabled support posts. The barriers should physically stop the player car.
+- Added a procedural wet-look asphalt shader, road edge markings, roadside Japanese-style signs, finish gantry, rocks, terrain patches and forest props distributed along the longer route.
+- Pop-up headlight pods now animate open and closed when toggled with H.
+
+## Testing note
+These changes were committed to the repository, but have not been run in the Godot editor/runtime in this environment. Please import the latest commit and check the Output panel for any GDScript or shader errors. The procedural course length and 15-minute timer are design targets and may need tuning after a playtest.
