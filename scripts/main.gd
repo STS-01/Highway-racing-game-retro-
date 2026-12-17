@@ -268,7 +268,7 @@ func _make_asphalt_material() -> ShaderMaterial:
     var shader := Shader.new()
     shader.code = """
 shader_type spatial;
-render_mode unshaded;
+render_mode unshaded, cull_disabled;
 varying vec3 world_position;
 float hash21(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -509,7 +509,8 @@ func _scatter_terrain() -> void:
         rock_mesh.radius = randf_range(0.7, 2.8)
         rock_mesh.height = rock_mesh.radius * randf_range(0.65, 1.25)
         rock.mesh = rock_mesh
-        # Keep the rocks visibly above the local roadside surface instead of burying them.\n        rock.position = Vector3(rock_pos.x, center.y + rock_mesh.radius * 0.18, rock_pos.z)
+        # Keep the rocks visibly above the local roadside surface instead of burying them.
+        rock.position = Vector3(rock_pos.x, center.y + rock_mesh.radius * 0.18, rock_pos.z)
         rock.scale = Vector3(randf_range(1.4, 3.2), 0.65, randf_range(1.0, 2.0))
         rock.rotation.y = randf_range(0.0, TAU)
         rock.material_override = _material(rock_palette[randi() % rock_palette.size()])
