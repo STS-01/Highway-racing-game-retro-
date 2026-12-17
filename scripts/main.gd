@@ -37,7 +37,7 @@ func _update_vehicle_telemetry() -> void:
     var speed_label := hud.get_node_or_null("Speed") as Label
     var drift_label := hud.get_node_or_null("Drift") as Label
     if speed_label:
-        speed_label.text = "SPEED  %03d km/h" % int(player.get_speed_kmh())
+        speed_label.text = "SPEED  %03d km/h   GEAR %s" % [int(player.get_speed_kmh()), player.get_gear_label()]
     if drift_label:
         drift_label.text = "SLIP  %05.1f°" % player.get_drift_angle_degrees()
 
