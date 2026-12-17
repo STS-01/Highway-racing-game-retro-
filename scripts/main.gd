@@ -172,7 +172,6 @@ func _build_track() -> void:
         slab.size = Vector3(8.15, 0.50, direction.length() + 0.55)
         road_shape.shape = slab
         road_body.add_child(road_shape)
-        add_child(road_body)
 
     # Continuous edge markings use the same smoothed centerline and offset frame.
     var left_edge := _offset_track(track_points, 3.78, 0.205)
