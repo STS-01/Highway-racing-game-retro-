@@ -7,15 +7,20 @@ var race_started := false
 var player: CharacterBody3D
 var track_points: Array[Vector3] = []
 var finish_position := Vector3.ZERO
+var rain_particles: GPUParticles3D
+var rain_enabled := true
 
 func _ready() -> void:
     _build_environment()
     _build_track()
     _build_player()
+    _build_weather()
     _build_hud()
 
 func _process(delta: float) -> void:
     _update_vehicle_telemetry()
+    if rain_particles and is_instance_valid(player):
+        rain_particles.global_position = player.global_position + Vector3(0, 17, 0)
     if race_started:
         timer = maxf(0.0, timer - delta)
         _update_timer()
@@ -187,10 +192,12 @@ void fragment() {
     float variation = smoothstep(0.25, 0.85, patch) * 0.055;
     float crack_line = smoothstep(0.985, 1.0, hash21(floor(p * vec2(0.18, 1.7)))) * 0.10;
     float tone = 0.115 + grain + variation - crack_line;
-    ALBEDO = vec3(tone * 0.92, tone, tone * 1.10);
-    ROUGHNESS = 0.30 + grain * 0.8;
-    METALLIC = 0.10;
-    SPECULAR = 0.72;
+    float puddle_noise = hash21(floor(p * 0.16));
+    float puddle = smoothstep(0.58, 0.82, puddle_noise);
+    ALBEDO = vec3(tone * 0.92, tone, tone * 1.10) * mix(1.0, 0.78, puddle);
+    ROUGHNESS = mix(0.42, 0.10, puddle) + grain * 0.45;
+    METALLIC = 0.12;
+    SPECULAR = 0.82;
 }
 """
     var material := ShaderMaterial.new()
@@ -470,6 +477,41 @@ func _build_player() -> void:
     player.position = Vector3(0, 1.0, 11)
     add_child(player)
 
+func _build_weather() -> void:
+    rain_particles = GPUParticles3D.new()
+    rain_particles.name = "TougeRain"
+    rain_particles.amount = 1400
+    rain_particles.lifetime = 1.45
+    rain_particles.emitting = rain_enabled
+    rain_particles.local_coords = true
+    rain_particles.draw_pass_1 = BoxMesh.new()
+    var streak := BoxMesh.new()
+    streak.size = Vector3(0.012, 0.012, 0.34)
+    rain_particles.draw_pass_1 = streak
+    var streak_mat := StandardMaterial3D.new()
+    streak_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    streak_mat.albedo_color = Color(0.55, 0.66, 0.82, 0.48)
+    streak_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    streak.material = streak_mat
+    var process := ParticleProcessMaterial.new()
+    process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+    process.emission_box_extents = Vector3(48.0, 16.0, 48.0)
+    process.direction = Vector3(0.0, -1.0, 0.0)
+    process.spread = 5.0
+    process.initial_velocity_min = 23.0
+    process.initial_velocity_max = 29.0
+    process.gravity = Vector3(0.0, -1.5, 0.0)
+    rain_particles.process_material = process
+    add_child(rain_particles)
+
+func _toggle_rain() -> void:
+    rain_enabled = not rain_enabled
+    if rain_particles:
+        rain_particles.emitting = rain_enabled
+    var status := hud.get_node_or_null("WeatherStatus") as Label
+    if status:
+        status.text = "WEATHER: RAIN (N)" if rain_enabled else "WEATHER: CLEAR (N)"
+
 func _build_hud() -> void:
     hud = CanvasLayer.new()
     add_child(hud)
@@ -530,6 +572,13 @@ func _build_hud() -> void:
     light_status.add_theme_color_override("font_color", Color(0.9, 0.86, 0.68))
     hud.add_child(light_status)
 
+    var weather_status := Label.new()
+    weather_status.name = "WeatherStatus"
+    weather_status.position = Vector2(24, 274)
+    weather_status.text = "WEATHER: RAIN (N)"
+    weather_status.add_theme_color_override("font_color", Color(0.62, 0.72, 0.86))
+    hud.add_child(weather_status)
+
     var radio_button := Button.new()
     radio_button.name = "RadioButton"
     radio_button.text = "RADIO: OFF (R)"
@@ -559,6 +608,8 @@ func _unhandled_input(event: InputEvent) -> void:
             var status := hud.get_node_or_null("HeadlightStatus") as Label
             if status:
                 status.text = "HEADLIGHTS: ON (H)" if enabled else "HEADLIGHTS: OFF (H)"
+        elif event.keycode == KEY_N:
+            _toggle_rain()
 
 func _update_timer() -> void:
     var label := hud.get_node_or_null("Timer") as Label
