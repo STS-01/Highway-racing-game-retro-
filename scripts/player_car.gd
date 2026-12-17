@@ -15,6 +15,8 @@ extends CharacterBody3D
 const EXTERIOR_LAYER := 2
 var camera_mode := 0
 var cameras: Array[Camera3D] = []
+@export_range(0.0, 1.0) var guardrail_friction := 0.35
+var slope_rig: Node3D
 var car_visual: Node3D
 var current_drift_angle := 0.0
 var camera_pivot: Node3D
@@ -34,6 +36,11 @@ var skid_timer := 0.0
 var suspension_phase := 0.0
 
 func _ready() -> void:
+    floor_snap_length = 0.5
+    floor_constant_speed = true
+    slope_rig = Node3D.new()
+    slope_rig.name = "SlopeRig"
+    add_child(slope_rig)
     _build_car_visual()
     _build_cameras()
     radio_player = AudioStreamPlayer.new()
@@ -101,7 +108,10 @@ func _physics_process(delta: float) -> void:
         velocity.y = -0.5
     else:
         velocity.y -= gravity * delta
+    var incoming_velocity := velocity
     move_and_slide()
+    _apply_guardrail_friction(incoming_velocity, delta)
+    _align_to_floor(delta)
 
     if car_visual:
         var visual_slip := clampf(current_drift_angle / 45.0, -1.0, 1.0)
@@ -119,6 +129,31 @@ func _physics_process(delta: float) -> void:
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
+
+func _align_to_floor(delta: float) -> void:
+    if not is_on_floor():
+        return
+    var local_normal := (global_transform.basis.inverse() * get_floor_normal()).normalized()
+    var target := Basis(Quaternion(Vector3.UP, local_normal))
+    slope_rig.basis = slope_rig.basis.slerp(target, 1.0 - exp(-12.0 * delta)).orthonormalized()
+
+func _apply_guardrail_friction(incoming: Vector3, delta: float) -> void:
+    for i in range(get_slide_collision_count()):
+        var hit := get_slide_collision(i)
+        var collider := hit.get_collider() as Node
+        if not collider or not collider.is_in_group("guardrails"):
+            continue
+        var normal := Vector3(hit.get_normal().x, 0.0, hit.get_normal().z).normalized()
+        if normal.is_zero_approx():
+            continue
+        var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+        var tangent := horizontal.slide(normal)
+        var impact := maxf(0.0, -incoming.dot(normal))
+        var loss := guardrail_friction * (impact + gravity * delta)
+        tangent = tangent.move_toward(Vector3.ZERO, loss)
+        velocity.x = tangent.x
+        velocity.z = tangent.z
+        break
 
 func get_speed_kmh() -> float:
     return Vector2(velocity.x, velocity.z).length() * 3.6
@@ -164,7 +199,7 @@ func _build_car_visual() -> void:
 
     car_visual = Node3D.new()
     car_visual.name = "AE86_Hatchback_Visual"
-    add_child(car_visual)
+    slope_rig.add_child(car_visual)
 
     var ivory := _mat(Color(0.88, 0.86, 0.77))
     var black := _mat(Color(0.025, 0.035, 0.045))
@@ -376,7 +411,7 @@ func _add_part(size: Vector3, pos: Vector3, material: Material, rot: Vector3 = V
 func _build_cameras() -> void:
     camera_pivot = Node3D.new()
     camera_pivot.name = "CameraOrbitPivot"
-    add_child(camera_pivot)
+    slope_rig.add_child(camera_pivot)
 
     var chase := Camera3D.new()
     chase.name = "Chase"
@@ -396,7 +431,7 @@ func _build_cameras() -> void:
 func _make_camera(camera_name: String, pos: Vector3, target: Vector3) -> Camera3D:
     var camera := Camera3D.new()
     camera.name = camera_name
-    add_child(camera)
+    slope_rig.add_child(camera)
     camera.position = pos
     camera.look_at(to_global(target), Vector3.UP)
     camera.current = false
