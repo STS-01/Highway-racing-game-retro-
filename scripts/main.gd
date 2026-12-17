@@ -124,7 +124,9 @@ func _build_track() -> void:
     var road_body := StaticBody3D.new()
     road_body.name = "ContinuousRoadCollision"
     var road_shape := CollisionShape3D.new()
-    road_shape.shape = road.mesh.create_trimesh_shape()
+    var road_collision := road.mesh.create_trimesh_shape()
+    road_collision.backface_collision = true
+    road_shape.shape = road_collision
     road_body.add_child(road_shape)
     add_child(road_body)
 
@@ -394,21 +396,16 @@ func _build_guardrails(points: Array[Vector3]) -> void:
         rail_visual.material_override = _material(Color(0.55, 0.60, 0.65))
         add_child(rail_visual)
 
-        for i in range(0, rail_path.size() - 1, 2):
-            var a: Vector3 = rail_path[i]
-            var b: Vector3 = rail_path[mini(i + 2, rail_path.size() - 1)]
-            var direction := b - a
-            var midpoint := (a + b) * 0.5
-            var body := StaticBody3D.new()
-            body.name = "GuardrailCollision"
-            body.add_to_group("guardrails")
-            body.transform = Transform3D(Basis.looking_at(direction, Vector3.UP), midpoint)
-            add_child(body)
-            var collision := CollisionShape3D.new()
-            var shape := BoxShape3D.new()
-            shape.size = Vector3(0.34, 0.34, direction.length() + 0.42)
-            collision.shape = shape
-            body.add_child(collision)
+        # A continuous surface avoids the end faces of overlapping boxes.
+        var body := StaticBody3D.new()
+        body.name = "GuardrailCollision"
+        body.add_to_group("guardrails")
+        var collision := CollisionShape3D.new()
+        var shape := rail_visual.mesh.create_trimesh_shape()
+        shape.backface_collision = true
+        collision.shape = shape
+        body.add_child(collision)
+        add_child(body)
 
         for i in range(0, rail_path.size(), 5):
             _add_post(rail_path[i] - Vector3.UP * 0.65, Color(0.43, 0.46, 0.49), 0.65)
@@ -512,7 +509,6 @@ func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> Arra
 func _add_post(pos: Vector3, color: Color, height: float = 0.96) -> void:
     var body := StaticBody3D.new()
     body.name = "GuardrailPost"
-    body.add_to_group("guardrails")
     body.position = pos + Vector3.UP * height * 0.5
     var mesh := MeshInstance3D.new()
     var box := BoxMesh.new()
@@ -520,11 +516,7 @@ func _add_post(pos: Vector3, color: Color, height: float = 0.96) -> void:
     mesh.mesh = box
     mesh.material_override = _material(color)
     body.add_child(mesh)
-    var collision := CollisionShape3D.new()
-    var shape := BoxShape3D.new()
-    shape.size = Vector3(0.18, height, 0.18)
-    collision.shape = shape
-    body.add_child(collision)
+    # Posts are visual only. The continuous beam handles vehicle contact.
     add_child(body)
 
 func _add_tree(pos: Vector3) -> void:
