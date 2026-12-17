@@ -29,10 +29,6 @@ steer_right={
 "deadzone": 0.2,
 "events": [Object(InputEventKey,"physical_keycode":68), Object(InputEventKey,"physical_keycode":4194313)]
 }
-handbrake={
-"deadzone": 0.5,
-"events": [Object(InputEventKey,"physical_keycode":32)]
-}
 camera_next={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":67)]
@@ -42,3 +38,6 @@ toggle_racing_line={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":76)]
 }
+
+[physics]
+3d/physics_engine="Jolt Physics"
