@@ -110,7 +110,7 @@ func _build_track() -> void:
     # The verge shares the road frame and supports scenery out to 34 m.
     var terrain := MeshInstance3D.new()
     terrain.name = "RoadsideTerrain"
-    terrain.mesh = _make_ribbon(track_points, 86.0, 0.0)
+    terrain.mesh = _make_ribbon(track_points, 24.0, 0.0)
     terrain.material_override = _material(Color(0.105, 0.15, 0.105))
     add_child(terrain)
 
@@ -153,6 +153,7 @@ func _build_track() -> void:
         dash.material_override = _material(Color(0.88, 0.68, 0.24))
         add_child(dash)
 
+    _add_corner_markers()
     _build_guardrails(track_points)
     _scatter_terrain()
     _build_racing_line()
@@ -171,8 +172,9 @@ func _build_track() -> void:
         var tangent := (track_points[index + 1] - center).normalized()
         var side := Vector3.UP.cross(tangent).normalized()
         var sign := 1.0 if i % 2 == 0 else -1.0
-        var tree_pos := center + side * sign * rng.randf_range(11.0, 34.0)
-        _add_tree(tree_pos)
+        var tree_pos := center + side * sign * rng.randf_range(8.0, 10.5)
+        if _distance_to_route(tree_pos) > 7.5:
+            _add_tree(tree_pos)
     for i in range(100):
         var index := floori(float(i) * (track_points.size() - 2) / 100.0)
         var center := track_points[index]
@@ -185,28 +187,98 @@ func _build_track() -> void:
         if i % 3 == 0:
             _add_japanese_road_sign(center + side * sign * 6.6, track_points[index + 1] - center, i)
 
+var hairpin_samples: Array[Vector2i] = []
+
 func _generate_route() -> Array[Vector3]:
-    # Integrate a varying heading and grade in 5 m steps. Each step has
-    # exactly that 3D length, so the measured centerline is 15,000 m.
+    # Each cluster has four alternating hairpins. Long connecting descents
+    # separate the clusters and give the car room to build speed.
+    hairpin_samples.clear()
+    var segments: Array[Dictionary] = []
+    var straight_total := 0.0
+    var turn_total := 0.0
+    var radii := [[25.0, 34.0, 22.0, 30.0], [32.0, 23.0, 28.0, 38.0], [24.0, 31.0, 21.0, 35.0]]
+    var traverses := [[420.0, 520.0, 390.0, 620.0, 1200.0], [550.0, 370.0, 610.0, 440.0, 1300.0], [400.0, 580.0, 450.0, 530.0, 700.0]]
+    const RAMP := 0.12
+    for cluster in range(3):
+        for row in range(5):
+            var length: float = traverses[cluster][row]
+            segments.append({"turn": false, "length": length, "heading": PI if row % 2 == 1 else 0.0})
+            straight_total += length
+            if row < 4:
+                var arc_length: float = PI * float(radii[cluster][row]) / (1.0 - RAMP)
+                segments.append({"turn": true, "length": arc_length, "heading": PI if row % 2 == 1 else 0.0, "sign": -1 if row % 2 == 1 else 1})
+                turn_total += arc_length
+
+    # Scale the traverses to the requested total, keeping hairpin radii intact.
+    var scale := (15000.0 - turn_total) / straight_total
     var points: Array[Vector3] = [Vector3.ZERO]
     var pos := Vector3.ZERO
-    const STEP := 5.0
-    for i in range(3000):
-        var s := (float(i) + 0.5) * STEP
-        var heading := deg_to_rad(42.0 * sin(s / 410.0) + 22.0 * sin(s / 173.0 + 0.8) + 8.0 * sin(s / 67.0 + 1.6))
-        var bend_centers := [1100.0, 3100.0, 5400.0, 7900.0, 10400.0, 12900.0]
-        for j in range(bend_centers.size()):
-            var u: float = (s - bend_centers[j]) / 85.0
-            heading += deg_to_rad((26.0 if j % 2 == 0 else -26.0) * exp(-u * u))
-        var grade := 30.0 / 950.0 * cos(s / 950.0) + 12.0 / 340.0 * cos(s / 340.0) + 3.0 / 130.0 * cos(s / 130.0)
-        var direction := Vector3(sin(heading), grade, -cos(heading)).normalized()
-        pos += direction * STEP
-        points.append(pos)
+    var distance := 0.0
+    for segment_index in range(segments.size()):
+        var segment: Dictionary = segments[segment_index]
+        var length: float = segment.length if segment.turn else float(segment.length) * scale
+        var count := ceili(length / 4.0)
+        var step := length / float(count)
+        var lateral_mean := 0.0
+        if not segment.turn:
+            var lateral_sum := 0.0
+            var weight_sum := 0.0
+            for j in range(count):
+                var along := (float(j) + 0.5) * step
+                var weight := smoothstep(0.0, 45.0, along) * smoothstep(0.0, 45.0, length - along)
+                var wave := weight * (0.14 * sin(along / 14.0 + float(segment_index)) + 0.09 * sin(along / 27.0))
+                lateral_sum += sin(wave)
+                weight_sum += weight
+            lateral_mean = lateral_sum / maxf(weight_sum, 1.0)
+        for j in range(count):
+            var t := (float(j) + 0.5) / float(count)
+            var heading: float = segment.heading
+            if segment.turn:
+                heading += float(segment.sign) * PI * _turn_fraction(t, RAMP)
+                if j == count / 2:
+                    hairpin_samples.append(Vector2i(points.size() - 1, int(segment.sign)))
+            else:
+                var along := t * length
+                var envelope := smoothstep(0.0, 45.0, along) * smoothstep(0.0, 45.0, length - along)
+                var wave := envelope * (0.14 * sin(along / 14.0 + float(segment_index)) + 0.09 * sin(along / 27.0))
+                # Return to the same lateral axis at each hairpin entrance.
+                heading += asin(clampf(sin(wave) - lateral_mean * envelope, -0.95, 0.95))
+            var s := distance + step * 0.5
+            # Bounded elevation keeps the road above the distant ground plane.
+            var grade := 0.032 * cos(s / 950.0) + 0.035 * cos(s / 340.0) + 0.022 * cos(s / 130.0)
+            var direction := Vector3(sin(heading), grade, -cos(heading)).normalized()
+            pos += direction * step
+            points.append(pos)
+            distance += step
     return points
+
+func _turn_fraction(t: float, ramp: float) -> float:
+    # Integrate a trapezoidal curvature profile for smooth turn entry and exit.
+    if t < ramp:
+        return t * t / (2.0 * ramp * (1.0 - ramp))
+    if t > 1.0 - ramp:
+        return 1.0 - pow(1.0 - t, 2.0) / (2.0 * ramp * (1.0 - ramp))
+    return (t - ramp * 0.5) / (1.0 - ramp)
+
+func _add_corner_markers() -> void:
+    for sample in hairpin_samples:
+        var index := sample.x
+        var tangent := (track_points[index + 1] - track_points[index - 1]).normalized()
+        var outside := Vector3.UP.cross(tangent).normalized() * float(sample.y)
+        for k in range(-2, 3):
+            var p := track_points[index] + outside * 5.55 + tangent * float(k) * 1.3 + Vector3.UP * 0.95
+            var marker := MeshInstance3D.new()
+            var panel := BoxMesh.new()
+            panel.size = Vector3(0.65, 0.55, 0.09)
+            marker.mesh = panel
+            marker.position = p
+            marker.material_override = _material(Color(0.90, 0.22, 0.12) if k % 2 == 0 else Color(0.90, 0.87, 0.73))
+            add_child(marker)
+            marker.look_at(p - tangent, Vector3.UP)
 
 func _distance_to_route(pos: Vector3) -> float:
     var nearest := INF
-    for i in range(0, track_points.size(), 4):
+    for i in range(track_points.size()):
         var p := track_points[i]
         nearest = minf(nearest, Vector2(pos.x - p.x, pos.z - p.z).length())
     return nearest
@@ -461,7 +533,7 @@ func _scatter_terrain() -> void:
         var tangent := (track_points[min(index + 1, track_points.size() - 1)] - track_points[max(index - 1, 0)]).normalized()
         var side := Vector3.UP.cross(tangent).normalized()
         var sign := -1.0 if i % 2 == 0 else 1.0
-        var distance := randf_range(8.5, 34.0)
+        var distance := randf_range(8.0, 10.5)
         var rock_pos := center + side * sign * distance
         var rock := MeshInstance3D.new()
         var rock_mesh := SphereMesh.new()
@@ -474,7 +546,8 @@ func _scatter_terrain() -> void:
         rock.position += side * sign * maxf(0.0, 6.0 + rock_mesh.radius * maxf(rock.scale.x, rock.scale.z) - distance)
         rock.rotation.y = randf_range(0.0, TAU)
         rock.material_override = _material(rock_palette[randi() % rock_palette.size()])
-        add_child(rock)
+        if _distance_to_route(rock.position) > 7.5:
+            add_child(rock)
 
 func _make_ribbon(points: Array[Vector3], width: float, y_offset: float) -> ArrayMesh:
     var vertices := PackedVector3Array()
