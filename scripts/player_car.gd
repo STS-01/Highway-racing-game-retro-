@@ -16,6 +16,10 @@ var camera_mode := 0
 var cameras: Array[Camera3D] = []
 var car_visual: Node3D
 var current_drift_angle := 0.0
+var camera_pivot: Node3D
+var camera_pitch := 0.0
+var mouse_sensitivity := 0.003
+var mouse_look_active := false
 
 func _ready() -> void:
     _build_car_visual()
@@ -90,146 +94,152 @@ func get_drift_angle_degrees() -> float:
     return current_drift_angle
 
 func _build_car_visual() -> void:
+    # Collision is slightly smaller than the visible body to avoid snagging.
     var collision := CollisionShape3D.new()
     var shape := BoxShape3D.new()
-    shape.size = Vector3(1.8, 0.9, 3.8)
+    shape.size = Vector3(1.78, 0.88, 3.85)
     collision.shape = shape
-    collision.position.y = 0.45
+    collision.position.y = 0.48
     add_child(collision)
 
     car_visual = Node3D.new()
+    car_visual.name = "AE86_Hatchback_Visual"
     add_child(car_visual)
 
-    var body := MeshInstance3D.new()
-    var body_mesh := BoxMesh.new()
-    body_mesh.size = Vector3(1.72, 0.48, 3.65)
-    body.mesh = body_mesh
-    body.position.y = 0.50
-    body.material_override = _mat(Color(0.88, 0.86, 0.78))
-    car_visual.add_child(body)
+    var ivory := _mat(Color(0.88, 0.86, 0.77))
+    var black := _mat(Color(0.025, 0.035, 0.045))
+    var glass := _mat(Color(0.045, 0.10, 0.14))
+    var trim := _mat(Color(0.12, 0.12, 0.12))
+    var red := _mat(Color(0.72, 0.025, 0.018))
 
-    var hood := MeshInstance3D.new()
-    var hood_mesh := BoxMesh.new()
-    hood_mesh.size = Vector3(1.62, 0.16, 1.08)
-    hood.mesh = hood_mesh
-    hood.position = Vector3(0, 0.76, -1.18)
-    hood.material_override = _mat(Color(0.92, 0.90, 0.82))
-    car_visual.add_child(hood)
+    # Main lower body and separate hood / rear hatch give the car a classic
+    # 1980s compact liftback silhouette rather than one large box.
+    _add_part(Vector3(1.78, 0.48, 3.72), Vector3(0, 0.48, 0), ivory)
+    _add_part(Vector3(1.70, 0.18, 1.02), Vector3(0, 0.78, -1.28), ivory)
+    _add_part(Vector3(1.68, 0.18, 0.72), Vector3(0, 0.78, 1.48), ivory)
+    _add_part(Vector3(1.82, 0.20, 0.16), Vector3(0, 0.34, -1.91), trim)
+    _add_part(Vector3(1.82, 0.20, 0.16), Vector3(0, 0.34, 1.91), trim)
 
-    var rear_deck := MeshInstance3D.new()
-    var deck_mesh := BoxMesh.new()
-    deck_mesh.size = Vector3(1.62, 0.16, 0.62)
-    rear_deck.mesh = deck_mesh
-    rear_deck.position = Vector3(0, 0.76, 1.48)
-    rear_deck.material_override = _mat(Color(0.82, 0.80, 0.72))
-    car_visual.add_child(rear_deck)
+    # Raised cabin with sloped front and rear glass.
+    _add_part(Vector3(1.48, 0.48, 1.48), Vector3(0, 1.02, 0.05), ivory)
+    _add_part(Vector3(1.34, 0.37, 0.055), Vector3(0, 1.12, -0.77), glass, Vector3(deg_to_rad(-25), 0, 0))
+    _add_part(Vector3(1.30, 0.38, 0.055), Vector3(0, 1.12, 0.92), glass, Vector3(deg_to_rad(25), 0, 0))
+    _add_part(Vector3(0.055, 0.38, 1.42), Vector3(-0.72, 1.12, 0.05), black)
+    _add_part(Vector3(0.055, 0.38, 1.42), Vector3(0.72, 1.12, 0.05), black)
+    _add_part(Vector3(1.34, 0.055, 1.40), Vector3(0, 1.34, 0.05), black)
 
-    var cabin := MeshInstance3D.new()
-    var cabin_mesh := BoxMesh.new()
-    cabin_mesh.size = Vector3(1.38, 0.58, 1.68)
-    cabin.mesh = cabin_mesh
-    cabin.position = Vector3(0, 0.98, 0.12)
-    cabin.material_override = _mat(Color(0.035, 0.075, 0.11))
-    car_visual.add_child(cabin)
+    # Side windows and pillars. These dark panels make the greenhouse readable.
+    for side in [-1.0, 1.0]:
+        _add_part(Vector3(0.035, 0.36, 0.56), Vector3(side * 0.755, 1.12, -0.39), glass)
+        _add_part(Vector3(0.035, 0.36, 0.55), Vector3(side * 0.755, 1.12, 0.49), glass)
+        _add_part(Vector3(0.07, 0.52, 0.07), Vector3(side * 0.78, 1.00, -0.72), trim)
+        _add_part(Vector3(0.07, 0.52, 0.07), Vector3(side * 0.78, 1.00, 0.77), trim)
+        _add_part(Vector3(0.22, 0.12, 0.28), Vector3(side * 0.91, 0.83, -0.72), trim)
 
-    var windshield := MeshInstance3D.new()
-    var glass_mesh := BoxMesh.new()
-    glass_mesh.size = Vector3(1.32, 0.40, 0.055)
-    windshield.mesh = glass_mesh
-    windshield.position = Vector3(0, 1.08, -0.76)
-    windshield.rotation.x = deg_to_rad(-18)
-    windshield.material_override = _mat(Color(0.12, 0.20, 0.25))
-    car_visual.add_child(windshield)
+    # Distinctive pop-up headlight pods, front indicators and rear lamps.
+    for side in [-1.0, 1.0]:
+        _add_part(Vector3(0.54, 0.12, 0.30), Vector3(side * 0.55, 0.79, -1.70), black)
+        _add_part(Vector3(0.42, 0.055, 0.18), Vector3(side * 0.55, 0.86, -1.70), _mat(Color(0.78, 0.78, 0.68)))
+        _add_part(Vector3(0.50, 0.20, 0.07), Vector3(side * 0.58, 0.58, 1.88), red)
+        _add_part(Vector3(0.16, 0.12, 0.07), Vector3(side * 0.78, 0.58, 1.88), _mat(Color(0.92, 0.72, 0.20)))
 
-    var rear_glass := MeshInstance3D.new()
-    rear_glass.mesh = glass_mesh
-    rear_glass.position = Vector3(0, 1.08, 1.02)
-    rear_glass.rotation.x = deg_to_rad(18)
-    rear_glass.material_override = _mat(Color(0.10, 0.16, 0.21))
-    car_visual.add_child(rear_glass)
+    _add_part(Vector3(0.52, 0.16, 0.04), Vector3(0, 0.52, 1.96), _mat(Color(0.80, 0.80, 0.70)))
+    _add_part(Vector3(1.52, 0.08, 0.12), Vector3(0, 0.91, 1.82), black)
 
-    for x in [-1.02, 1.02]:
-        for z in [-1.18, 1.18]:
-            var wheel := MeshInstance3D.new()
-            var wheel_mesh := CylinderMesh.new()
-            wheel_mesh.top_radius = 0.40
-            wheel_mesh.bottom_radius = 0.40
-            wheel_mesh.height = 0.22
-            wheel.mesh = wheel_mesh
-            wheel.rotation.z = PI / 2.0
-            wheel.position = Vector3(x, 0.38, z)
-            wheel.material_override = _mat(Color(0.012, 0.012, 0.016))
-            car_visual.add_child(wheel)
+    # Four tyres with simple multi-sided alloy rims.
+    for side in [-1.0, 1.0]:
+        for z in [-1.22, 1.22]:
+            var tire := MeshInstance3D.new()
+            var tire_mesh := CylinderMesh.new()
+            tire_mesh.top_radius = 0.39
+            tire_mesh.bottom_radius = 0.39
+            tire_mesh.height = 0.24
+            tire_mesh.radial_segments = 12
+            tire.mesh = tire_mesh
+            tire.rotation.z = PI / 2.0
+            tire.position = Vector3(side * 0.91, 0.38, z)
+            tire.material_override = black
+            car_visual.add_child(tire)
+
+            var rim := MeshInstance3D.new()
+            var rim_mesh := CylinderMesh.new()
+            rim_mesh.top_radius = 0.23
+            rim_mesh.bottom_radius = 0.23
+            rim_mesh.height = 0.255
+            rim_mesh.radial_segments = 8
+            rim.mesh = rim_mesh
+            rim.rotation.z = PI / 2.0
+            rim.position = Vector3(side * 0.925, 0.38, z)
+            rim.material_override = _mat(Color(0.58, 0.58, 0.54))
+            car_visual.add_child(rim)
 
             var hub := MeshInstance3D.new()
             var hub_mesh := CylinderMesh.new()
-            hub_mesh.top_radius = 0.16
-            hub_mesh.bottom_radius = 0.16
-            hub_mesh.height = 0.235
+            hub_mesh.top_radius = 0.075
+            hub_mesh.bottom_radius = 0.075
+            hub_mesh.height = 0.27
             hub.mesh = hub_mesh
             hub.rotation.z = PI / 2.0
-            hub.position = Vector3(x * 1.025, 0.38, z)
-            hub.material_override = _mat(Color(0.62, 0.62, 0.58))
+            hub.position = Vector3(side * 0.94, 0.38, z)
+            hub.material_override = trim
             car_visual.add_child(hub)
 
-    # Rear bumper, tail lamps and plate make the back of the coupe readable
-    # from the chase camera rather than looking like a plain rectangular block.
-    var rear_bumper := MeshInstance3D.new()
-    var bumper_mesh := BoxMesh.new()
-    bumper_mesh.size = Vector3(1.78, 0.18, 0.16)
-    rear_bumper.mesh = bumper_mesh
-    rear_bumper.position = Vector3(0, 0.34, 1.88)
-    rear_bumper.material_override = _mat(Color(0.18, 0.18, 0.19))
-    car_visual.add_child(rear_bumper)
-
-    for x in [-0.58, 0.58]:
-        var tail_lamp := MeshInstance3D.new()
-        var tail_mesh := BoxMesh.new()
-        tail_mesh.size = Vector3(0.48, 0.20, 0.07)
-        tail_lamp.mesh = tail_mesh
-        tail_lamp.position = Vector3(x, 0.59, 1.87)
-        tail_lamp.material_override = _mat(Color(0.72, 0.035, 0.025))
-        car_visual.add_child(tail_lamp)
-
-    var plate := MeshInstance3D.new()
-    var plate_mesh := BoxMesh.new()
-    plate_mesh.size = Vector3(0.48, 0.16, 0.035)
-    plate.mesh = plate_mesh
-    plate.position = Vector3(0, 0.52, 1.91)
-    plate.material_override = _mat(Color(0.82, 0.82, 0.72))
-    car_visual.add_child(plate)
-
-    for x in [-0.58, 0.58]:
-        var lamp := MeshInstance3D.new()
-        var lamp_mesh := BoxMesh.new()
-        lamp_mesh.size = Vector3(0.38, 0.18, 0.06)
-        lamp.mesh = lamp_mesh
-        lamp.position = Vector3(x, 0.62, -1.91)
-        lamp.material_override = _mat(Color(1.0, 0.88, 0.62))
-        car_visual.add_child(lamp)
+func _add_part(size: Vector3, pos: Vector3, material: Material, rot: Vector3 = Vector3.ZERO) -> void:
+    var part := MeshInstance3D.new()
+    var mesh := BoxMesh.new()
+    mesh.size = size
+    part.mesh = mesh
+    part.position = pos
+    part.rotation = rot
+    part.material_override = material
+    car_visual.add_child(part)
 
 func _build_cameras() -> void:
-    var rig := Node3D.new()
-    rig.name = "CameraRig"
-    add_child(rig)
+    camera_pivot = Node3D.new()
+    camera_pivot.name = "CameraOrbitPivot"
+    add_child(camera_pivot)
 
-    cameras.append(_make_camera(rig, "Chase", Vector3(0, 3.1, 7.5), Vector3(0, 0.7, 0)))
-    cameras.append(_make_camera(rig, "Hood", Vector3(0, 1.2, -1.25), Vector3(0, 1.0, -12)))
-    cameras.append(_make_camera(rig, "Bumper", Vector3(0, 0.55, -1.9), Vector3(0, 0.55, -12)))
-    cameras.append(_make_camera(rig, "Cockpit", Vector3(0, 1.25, 0.15), Vector3(0, 1.15, -12)))
+    var chase := Camera3D.new()
+    chase.name = "Chase"
+    chase.position = Vector3(0, 2.8, 7.5)
+    chase.rotation.x = deg_to_rad(-13.0)
+    camera_pivot.add_child(chase)
+    cameras.append(chase)
+
+    cameras.append(_make_camera("Hood", Vector3(0, 1.35, -1.05), Vector3(0, 1.1, -14)))
+    cameras.append(_make_camera("Bumper", Vector3(0, 0.62, -1.92), Vector3(0, 0.6, -14)))
+    cameras.append(_make_camera("Cockpit", Vector3(0, 1.28, 0.10), Vector3(0, 1.15, -14)))
     _activate_camera()
 
-func _make_camera(rig: Node3D, camera_name: String, pos: Vector3, target: Vector3) -> Camera3D:
+func _make_camera(camera_name: String, pos: Vector3, target: Vector3) -> Camera3D:
     var camera := Camera3D.new()
     camera.name = camera_name
+    add_child(camera)
     camera.position = pos
-    rig.add_child(camera)
-    camera.look_at(rig.to_global(target), Vector3.UP)
+    camera.look_at(target, Vector3.UP)
     camera.current = false
     return camera
 
+func _unhandled_input(event: InputEvent) -> void:
+    if camera_mode != 0:
+        return
+    if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+        mouse_look_active = event.pressed
+        Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if mouse_look_active else Input.MOUSE_MODE_VISIBLE
+    elif event is InputEventMouseMotion and mouse_look_active:
+        camera_pivot.rotation.y -= event.relative.x * mouse_sensitivity
+        camera_pitch = clampf(camera_pitch - event.relative.y * mouse_sensitivity, deg_to_rad(-25), deg_to_rad(48))
+        camera_pivot.rotation.x = camera_pitch
+    elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE and mouse_look_active:
+        mouse_look_active = false
+        Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
 func _cycle_camera() -> void:
     camera_mode = (camera_mode + 1) % cameras.size()
+    mouse_look_active = false
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    camera_pivot.rotation = Vector3.ZERO
+    camera_pitch = 0.0
     _activate_camera()
 
 func _activate_camera() -> void:
