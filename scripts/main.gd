@@ -102,15 +102,45 @@ func _build_environment() -> void:
     add_child(ground_body)
 
 func _build_track() -> void:
-    # Long touge route: procedural control points are smoothed with Catmull-Rom.
-    # At normal driving pace this is a multi-minute course, with a hard 15:00 limit.
+    # Nine long switchback traverses linked by broad 180-degree hairpins.
+    # The route alternates uphill/downhill direction like a real mountain pass.
+    # Total centreline distance is roughly 7.8 km before spline refinement.
     var anchors: Array[Vector3] = []
-    for i in range(73):
-        var t := float(i)
-        var x := sin(t * 0.43) * 17.0 + sin(t * 0.17) * 9.0 + sin(t * 0.91) * 3.0
-        var y := sin(t * 0.19) * 1.6 + sin(t * 0.51) * 0.45
-        var z := 16.0 - t * 108.0
-        anchors.append(Vector3(x, y, z))
+    var lane_half_width := 54.0
+    var traverse_length := 860.0
+    var traverse_steps := 22
+    var hairpin_steps := 20
+    var elevation := 0.0
+    var distance_so_far := 0.0
+
+    for row in range(9):
+        var lane_x := -lane_half_width if row % 2 == 0 else lane_half_width
+        var start_z := 0.0 if row % 2 == 0 else -traverse_length
+        var end_z := -traverse_length if row % 2 == 0 else 0.0
+        for step in range(traverse_steps + 1):
+            var t := float(step) / float(traverse_steps)
+            var z := lerpf(start_z, end_z, t)
+            var point := Vector3(lane_x, elevation, z)
+            if anchors.is_empty() or anchors[anchors.size() - 1].distance_to(point) > 0.1:
+                anchors.append(point)
+            if step < traverse_steps:
+                elevation -= (traverse_length / float(traverse_steps)) * 0.0032
+        if row < 8:
+            # Semicircular hairpin joins the two parallel traverses tangentially.
+            var angle_start := PI if row % 2 == 0 else 0.0
+            var angle_end := 0.0 if row % 2 == 0 else -PI
+            var turn_z := end_z
+            for step in range(1, hairpin_steps + 1):
+                var t := float(step) / float(hairpin_steps)
+                var angle := lerpf(angle_start, angle_end, t)
+                var point := Vector3(
+                    lane_half_width * cos(angle),
+                    elevation,
+                    turn_z + lane_half_width * sin(angle)
+                )
+                anchors.append(point)
+                elevation -= (PI * lane_half_width / float(hairpin_steps)) * 0.0032
+
     track_points = _smooth_path(anchors, 5)
 
     var road := MeshInstance3D.new()
@@ -153,6 +183,7 @@ func _build_track() -> void:
 
     _build_guardrails(track_points)
     _scatter_terrain()
+    _add_hairpin_apex_markers(track_points)
 
     # Finish gantry / line at the far end of the route.
     finish_position = track_points[track_points.size() - 1]
@@ -175,6 +206,32 @@ func _build_track() -> void:
         _add_mountain(center - side * 58.0, randf_range(22.0, 38.0), randf_range(38.0, 66.0))
         if i % 3 == 0:
             _add_japanese_road_sign(center + side * 6.6, tangent, i)
+
+func _add_hairpin_apex_markers(points: Array[Vector3]) -> void:
+    # Reflective red/white chevrons at the tightest bends make each switchback
+    # legible at night without cluttering the drivable asphalt.
+    for row in range(8):
+        var target_z := -860.0 if row % 2 == 0 else 0.0
+        var best_index := 0
+        var best_distance := INF
+        for i in range(points.size()):
+            var distance := absf(points[i].z - target_z)
+            if distance < best_distance:
+                best_distance = distance
+                best_index = i
+        var apex: Vector3 = points[best_index]
+        var tangent := (points[min(best_index + 2, points.size() - 1)] - points[max(best_index - 2, 0)]).normalized()
+        var side := Vector3.UP.cross(tangent).normalized()
+        for marker_index in range(5):
+            var marker := MeshInstance3D.new()
+            var marker_mesh := BoxMesh.new()
+            marker_mesh.size = Vector3(0.16, 0.85, 0.12)
+            marker.mesh = marker_mesh
+            var lateral := -2.7 + float(marker_index) * 1.35
+            marker.position = apex + side * lateral + Vector3.UP * 0.8
+            marker.look_at(marker.position + tangent, Vector3.UP)
+            marker.material_override = _material(Color(0.88, 0.16, 0.12) if marker_index % 2 == 0 else Color(0.88, 0.88, 0.78))
+            add_child(marker)
 
 func _smooth_path(anchors: Array[Vector3], subdivisions: int) -> Array[Vector3]:
     var result: Array[Vector3] = []
