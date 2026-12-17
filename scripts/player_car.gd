@@ -30,7 +30,6 @@ var radio_player: AudioStreamPlayer
 var radio_is_on := false
 var skid_timer := 0.0
 var suspension_phase := 0.0
-var _headlight_key_was_down := false
 
 func _ready() -> void:
     _build_car_visual()
@@ -113,9 +112,6 @@ func _physics_process(delta: float) -> void:
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
-    if Input.is_key_pressed(KEY_H) and not _headlight_key_was_down:
-        toggle_headlights()
-    _headlight_key_was_down = Input.is_key_pressed(KEY_H)
 
 func get_speed_kmh() -> float:
     return Vector2(velocity.x, velocity.z).length() * 3.6
