@@ -2,16 +2,26 @@ extends CharacterBody3D
 ## Custom arcade vehicle controller using world momentum + local tire grip.
 ## Speed-sensitive steering with tire saturation and controllable slip.
 
-@export var acceleration := 20.0
+@export var acceleration := 4.5
 @export var reverse_acceleration := 9.0
 @export var max_speed := 130.0 / 3.6
 @export var brake_strength := 28.0
-@export var rolling_drag := 1.8
-@export var max_steering_angle := 0.68
-@export var steering_response := 10.0
-@export var handbrake_grip := 3.2
-@export var handbrake_deceleration := 3.5
+@export var rolling_drag := 0.85
+@export var max_steering_angle := 0.82
+@export var steering_response := 15.0
+@export var handbrake_grip := 2.2
+@export var handbrake_deceleration := 4.5
 var handbrake_amount := 0.0
+# Six forward ratios with an automatic shift schedule. Reverse uses the brake
+# pedal at a stop and has its own speed limit.
+const GEAR_RATIOS := [3.60, 2.35, 1.72, 1.34, 1.08, 0.88]
+const FINAL_DRIVE := 6.8
+const WHEEL_RADIUS := 0.39
+const SHIFT_UP_RPM := 6200.0
+const SHIFT_DOWN_RPM := 3000.0
+var current_gear := 1
+var engine_rpm := 900.0
+var shift_remaining := 0.0
 @export var max_lateral_acceleration := 13.5
 @export var normal_lateral_grip := 10.0
 @export var max_slip_degrees := 32.0
@@ -75,8 +85,12 @@ func _physics_process(delta: float) -> void:
     var local_velocity := old_basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
     var longitudinal_speed := -local_velocity.z
 
+    _update_transmission(maxf(longitudinal_speed, 0.0), delta)
     if throttle > 0.0:
-        local_velocity.z -= acceleration * throttle * delta
+        var drive_scale: float = [1.0, 0.86, 0.73, 0.62, 0.53, 0.46][current_gear - 1]
+        var torque := 0.82 + 0.22 * sin(clampf((engine_rpm - 900.0) / 5600.0, 0.0, 1.0) * PI)
+        var shift_power := 0.20 if shift_remaining > 0.0 else 1.0
+        local_velocity.z -= acceleration * drive_scale * torque * shift_power * throttle * delta
     elif brake > 0.0:
         if longitudinal_speed > 1.0:
             local_velocity.z += brake_strength * brake * delta
@@ -94,10 +108,10 @@ func _physics_process(delta: float) -> void:
     var speed := absf(longitudinal_speed)
     var wheel_angle := steering_input * max_steering_angle
     var requested_yaw := -longitudinal_speed / 2.44 * tan(wheel_angle)
-    var yaw_limit := max_lateral_acceleration / maxf(speed, 1.0) * 1.35
+    var yaw_limit := max_lateral_acceleration / maxf(speed, 1.0) * 1.50
     # The rear brake reduces grip and allows extra rotation while steering.
-    requested_yaw *= 1.0 + 0.50 * handbrake_amount
-    yaw_limit *= 1.0 + 0.40 * handbrake_amount
+    requested_yaw *= 1.0 + 0.90 * handbrake_amount
+    yaw_limit *= 1.0 + 0.65 * handbrake_amount
     var yaw_rate := clampf(requested_yaw, -yaw_limit, yaw_limit)
     rotation.y += yaw_rate * delta
 
@@ -111,7 +125,7 @@ func _physics_process(delta: float) -> void:
     new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, (lateral_grip + slip_recovery * (1.0 - 0.75 * handbrake_amount)) * delta)
 
     # Limit extreme sideways motion in this arcade handling model.
-    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(lerpf(max_slip_degrees, 44.0, handbrake_amount)))
+    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(lerpf(max_slip_degrees, 50.0, handbrake_amount)))
     var momentum_before_limit := new_local_velocity.length()
     new_local_velocity.x = clampf(new_local_velocity.x, -slip_limit, slip_limit)
     if new_local_velocity.length_squared() > 0.0001:
@@ -140,6 +154,9 @@ func _physics_process(delta: float) -> void:
     _apply_guardrail_friction(incoming_velocity, delta)
     _align_to_floor(delta)
 
+    if not cameras.is_empty():
+        var chase_fov := 75.0 + 7.0 * clampf(speed_before / max_speed, 0.0, 1.0)
+        cameras[0].fov = lerpf(cameras[0].fov, chase_fov, 1.0 - exp(-4.0 * delta))
     _update_suspension(delta, steering_input, longitudinal_speed)
     if steering_wheel:
         steering_wheel.rotation.z = lerpf(steering_wheel.rotation.z, -steer * 0.62, 8.0 * delta)
@@ -153,6 +170,24 @@ func _physics_process(delta: float) -> void:
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
+
+func _update_transmission(forward_speed: float, delta: float) -> void:
+    shift_remaining = maxf(0.0, shift_remaining - delta)
+    var wheel_rpm := forward_speed / (TAU * WHEEL_RADIUS) * 60.0
+    var rpm_in_gear: float = wheel_rpm * GEAR_RATIOS[current_gear - 1] * FINAL_DRIVE
+    if shift_remaining <= 0.0:
+        if rpm_in_gear > SHIFT_UP_RPM and current_gear < GEAR_RATIOS.size():
+            current_gear += 1
+            shift_remaining = 0.18
+        elif rpm_in_gear < SHIFT_DOWN_RPM and current_gear > 1:
+            current_gear -= 1
+            shift_remaining = 0.18
+    var target_rpm: float = clampf(wheel_rpm * GEAR_RATIOS[current_gear - 1] * FINAL_DRIVE, 900.0, 7000.0)
+    engine_rpm = move_toward(engine_rpm, target_rpm, 16000.0 * delta)
+
+func get_gear_label() -> String:
+    var local_velocity := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+    return "R" if local_velocity.z > 0.5 else str(current_gear)
 
 func _align_to_floor(delta: float) -> void:
     if not is_on_floor():
@@ -514,8 +549,8 @@ func _build_cameras() -> void:
 
     var chase := Camera3D.new()
     chase.name = "Chase"
-    chase.position = Vector3(0, 2.8, 7.5)
-    chase.rotation.x = deg_to_rad(-13.0)
+    chase.position = Vector3(0, 2.05, 5.3)
+    chase.rotation.x = deg_to_rad(-11.0)
     camera_pivot.add_child(chase)
     cameras.append(chase)
 
