@@ -23,10 +23,14 @@ var mouse_look_active := false
 var wheel_nodes: Array[Node3D] = []
 var steering_wheel: Node3D
 var smoke_particles: GPUParticles3D
+var headlight_lights: Array[SpotLight3D] = []
+var headlight_lenses: Array[MeshInstance3D] = []
+var headlights_on := true
 var radio_player: AudioStreamPlayer
 var radio_is_on := false
 var skid_timer := 0.0
 var suspension_phase := 0.0
+var _headlight_key_was_down := false
 
 func _ready() -> void:
     _build_car_visual()
@@ -109,6 +113,9 @@ func _physics_process(delta: float) -> void:
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
+    if Input.is_key_pressed(KEY_H) and not _headlight_key_was_down:
+        toggle_headlights()
+    _headlight_key_was_down = Input.is_key_pressed(KEY_H)
 
 func get_speed_kmh() -> float:
     return Vector2(velocity.x, velocity.z).length() * 3.6
@@ -127,6 +134,17 @@ func toggle_radio() -> bool:
 
 func has_radio_track() -> bool:
     return radio_player != null and radio_player.stream != null
+
+func toggle_headlights() -> bool:
+    headlights_on = not headlights_on
+    for light in headlight_lights:
+        light.visible = headlights_on
+    for lens in headlight_lenses:
+        var mat := lens.material_override as StandardMaterial3D
+        if mat:
+            mat.emission_energy_multiplier = 1.8 if headlights_on else 0.0
+            mat.albedo_color = Color(1.0, 0.91, 0.70) if headlights_on else Color(0.18, 0.18, 0.16)
+    return headlights_on
 
 func _build_car_visual() -> void:
     # Collision is slightly smaller than the visible body to avoid snagging.
@@ -210,17 +228,33 @@ func _build_car_visual() -> void:
     _add_part(Vector3(0.035, 0.035, 0.34), Vector3(0, 0, 0), trim)
     _add_part(Vector3(0.30, 0.09, 0.035), Vector3(0.28, 0.96, -0.70), _mat(Color(0.12, 0.28, 0.25)))
 
-    # Twin forward-facing spotlights illuminate the road.
+    # Pop-up headlight lenses and switchable forward spotlights.
     for side in [-0.52, 0.52]:
+        var lens := MeshInstance3D.new()
+        var lens_mesh := BoxMesh.new()
+        lens_mesh.size = Vector3(0.40, 0.055, 0.16)
+        lens.mesh = lens_mesh
+        lens.position = Vector3(side, 0.86, -1.70)
+        var lens_mat := StandardMaterial3D.new()
+        lens_mat.albedo_color = Color(1.0, 0.91, 0.70)
+        lens_mat.emission_enabled = true
+        lens_mat.emission = Color(1.0, 0.78, 0.42)
+        lens_mat.emission_energy_multiplier = 1.8
+        lens.material_override = lens_mat
+        car_visual.add_child(lens)
+        headlight_lenses.append(lens)
+
         var headlight := SpotLight3D.new()
         headlight.position = Vector3(side, 0.72, -1.82)
         headlight.rotation.x = deg_to_rad(-5)
-        headlight.light_color = Color(1.0, 0.88, 0.68)
-        headlight.light_energy = 5.0
-        headlight.spot_range = 48.0
-        headlight.spot_angle = 34.0
+        headlight.light_color = Color(1.0, 0.86, 0.64)
+        headlight.light_energy = 4.2
+        headlight.spot_range = 52.0
+        headlight.spot_angle = 38.0
+        headlight.spot_attenuation = 1.25
         headlight.shadow_enabled = true
         car_visual.add_child(headlight)
+        headlight_lights.append(headlight)
 
     smoke_particles = GPUParticles3D.new()
     smoke_particles.name = "RearTireSmoke"
