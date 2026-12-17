@@ -8,7 +8,10 @@ extends CharacterBody3D
 @export var brake_strength := 28.0
 @export var rolling_drag := 1.8
 @export var max_steering_angle := 0.68
-@export var steering_response := 7.0
+@export var steering_response := 10.0
+@export var handbrake_grip := 3.2
+@export var handbrake_deceleration := 3.5
+var handbrake_amount := 0.0
 @export var max_lateral_acceleration := 13.5
 @export var normal_lateral_grip := 10.0
 @export var max_slip_degrees := 32.0
@@ -64,6 +67,9 @@ func _physics_process(delta: float) -> void:
     var brake := Input.get_action_strength("brake")
     var steer := Input.get_action_strength("steer_right") - Input.get_action_strength("steer_left")
 
+    var handbrake := Input.is_action_pressed("handbrake")
+    handbrake_amount = move_toward(handbrake_amount, 1.0 if handbrake else 0.0, delta * (9.0 if handbrake else 4.0))
+
     var old_basis := global_transform.basis
     var speed_before := Vector2(velocity.x, velocity.z).length()
     var local_velocity := old_basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
@@ -79,6 +85,7 @@ func _physics_process(delta: float) -> void:
     else:
         local_velocity.z = move_toward(local_velocity.z, 0.0, rolling_drag * delta)
 
+    local_velocity.z = move_toward(local_velocity.z, 0.0, handbrake_deceleration * handbrake_amount * delta)
     longitudinal_speed = -local_velocity.z
     # A bicycle model gives useful steering at low speed. At speed, limit
     # yaw to what the tires can approximately support.
@@ -88,6 +95,9 @@ func _physics_process(delta: float) -> void:
     var wheel_angle := steering_input * max_steering_angle
     var requested_yaw := -longitudinal_speed / 2.44 * tan(wheel_angle)
     var yaw_limit := max_lateral_acceleration / maxf(speed, 1.0) * 1.35
+    # The rear brake reduces grip and allows extra rotation while steering.
+    requested_yaw *= 1.0 + 0.50 * handbrake_amount
+    yaw_limit *= 1.0 + 0.40 * handbrake_amount
     var yaw_rate := clampf(requested_yaw, -yaw_limit, yaw_limit)
     rotation.y += yaw_rate * delta
 
@@ -96,13 +106,16 @@ func _physics_process(delta: float) -> void:
     # At speed, tire grip can saturate during a sharp turn. Keep more
     # recovery at low speed so parking and gentle turns remain stable.
     var speed_grip := lerpf(18.0, normal_lateral_grip, smoothstep(5.0, 20.0, speed))
-    var lateral_grip := minf(speed_grip, max_lateral_acceleration)
+    var lateral_grip := lerpf(minf(speed_grip, max_lateral_acceleration), handbrake_grip, handbrake_amount)
     var slip_recovery := clampf(absf(new_local_velocity.x) / maxf(speed, 1.0) - 0.50, 0.0, 1.0) * 12.0
-    new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, (lateral_grip + slip_recovery) * delta)
+    new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, (lateral_grip + slip_recovery * (1.0 - 0.75 * handbrake_amount)) * delta)
 
     # Limit extreme sideways motion in this arcade handling model.
-    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(max_slip_degrees))
+    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(lerpf(max_slip_degrees, 44.0, handbrake_amount)))
+    var momentum_before_limit := new_local_velocity.length()
     new_local_velocity.x = clampf(new_local_velocity.x, -slip_limit, slip_limit)
+    if new_local_velocity.length_squared() > 0.0001:
+        new_local_velocity = new_local_velocity.normalized() * momentum_before_limit
 
     current_drift_angle = rad_to_deg(atan2(
         new_local_velocity.x,

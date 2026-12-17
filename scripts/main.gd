@@ -2,7 +2,7 @@ extends Node3D
 
 const CAR_SCRIPT = preload("res://scripts/player_car.gd")
 var hud: CanvasLayer
-var timer := 900.0
+var timer := 600.0
 var race_started := false
 var player: CharacterBody3D
 var track_points: Array[Vector3] = []
@@ -199,7 +199,7 @@ func _generate_route() -> Array[Vector3]:
     var radii := [[25.0, 34.0, 22.0, 30.0], [32.0, 23.0, 28.0, 38.0], [24.0, 31.0, 21.0, 35.0]]
     var traverses := [[420.0, 520.0, 390.0, 620.0, 1200.0], [550.0, 370.0, 610.0, 440.0, 1300.0], [400.0, 580.0, 450.0, 530.0, 700.0]]
     const RAMP := 0.12
-    for cluster in range(3):
+    for cluster in range(2):
         for row in range(5):
             var length: float = traverses[cluster][row]
             segments.append({"turn": false, "length": length, "heading": PI if row % 2 == 1 else 0.0})
@@ -210,7 +210,7 @@ func _generate_route() -> Array[Vector3]:
                 turn_total += arc_length
 
     # Scale the traverses to the requested total, keeping hairpin radii intact.
-    var scale := (15000.0 - turn_total) / straight_total
+    var scale := (10000.0 - turn_total) / straight_total
     var points: Array[Vector3] = [Vector3.ZERO]
     var pos := Vector3.ZERO
     var distance := 0.0
@@ -714,14 +714,14 @@ func _build_hud() -> void:
     label.position = Vector2(24, 20)
     label.add_theme_font_size_override("font_size", 26)
     label.add_theme_color_override("font_color", Color(0.95, 0.88, 0.68))
-    label.text = "15:00"
+    label.text = "10:00"
     hud.add_child(label)
 
     var help := Label.new()
     help.position = Vector2(24, 58)
     help.add_theme_font_size_override("font_size", 15)
     help.add_theme_color_override("font_color", Color(0.8, 0.82, 0.85))
-    help.text = "WASD / ARROWS DRIVE   C CAMERA   H HEADLIGHTS   L RACING LINE"
+    help.text = "WASD / ARROWS DRIVE   SPACE HANDBRAKE   C CAMERA   H LIGHTS   L LINE"
     hud.add_child(help)
 
     var speed_label := Label.new()
