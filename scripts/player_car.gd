@@ -131,9 +131,9 @@ func _make_camera(rig: Node3D, camera_name: String, pos: Vector3, target: Vector
     var camera := Camera3D.new()
     camera.name = camera_name
     camera.position = pos
-    camera.look_at(target, Vector3.UP)
-    camera.current = false
     rig.add_child(camera)
+    camera.look_at(rig.to_global(target), Vector3.UP)
+    camera.current = false
     return camera
 
 func _cycle_camera() -> void:
