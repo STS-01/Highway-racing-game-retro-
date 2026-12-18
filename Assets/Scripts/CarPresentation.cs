@@ -152,6 +152,13 @@ public sealed class CarPresentation : MonoBehaviour
         if (cockpit) cockpit.gameObject.SetActive(enabled);
         foreach (var m in mounts) if (m) m.gameObject.SetActive(!enabled);
     }
+    public void SetWheelHeight(int index, float height)
+    {
+        if (index < 0 || index >= mounts.Length || !mounts[index]) return;
+        Vector3 p = mounts[index].localPosition;
+        p.y = height;
+        mounts[index].localPosition = p;
+    }
     void Update()
     {
         if (!drive || !body) return;

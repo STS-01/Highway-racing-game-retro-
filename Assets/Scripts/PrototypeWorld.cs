@@ -53,33 +53,72 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     void MakeRoute()
     {
-        float distance = 0;
-        for (int row = 0; row < 9; row++)
+        // Match the Godot route in Unity's +Z-forward coordinate system.
+        float[,] radii = { {32,39,30,35}, {36,31,34,41} };
+        float[,] traverses = { {420,520,390,620,1200}, {550,370,610,440,1300} };
+        const float ramp = .12f;
+        float straightTotal = 0, turnTotal = 0;
+        for (int cluster = 0; cluster < 2; cluster++)
+        for (int row = 0; row < 5; row++)
         {
-            float sign = row % 2 == 0 ? 1 : -1;
-            float x = row * 64;
-            float startZ = row % 2 == 0 ? 0 : 480;
-            for (int j = 0; j <= 120; j++)
-            {
-                if (row > 0 && j == 0) continue;
-                float z = startZ + sign * j * 4;
-                float wave = Mathf.Sin(j * Mathf.PI / 30) * Mathf.Sin(j * Mathf.PI / 120) * 7;
-                route.Add(new Vector3(x + wave, Height(distance), z));
-                distance += 4;
-            }
-            if (row == 8) break;
-            float endZ = sign > 0 ? 480 : 0;
-            for (int j = 1; j <= 25; j++)
-            {
-                float a = Mathf.PI * j / 25;
-                route.Add(new Vector3(x + 32 * (1 - Mathf.Cos(a)), Height(distance),
-                    endZ + sign * 32 * Mathf.Sin(a)));
-                distance += 4;
-            }
+            straightTotal += traverses[cluster,row];
+            if (row < 4) turnTotal += Mathf.PI * radii[cluster,row] / (1-ramp);
         }
+        float scale = (5000 - turnTotal) / straightTotal;
+        float distance = 0;
+        Vector3 pos = Vector3.zero;
+        route.Add(pos);
+        int segment = 0;
+        for (int cluster = 0; cluster < 2; cluster++)
+        for (int row = 0; row < 5; row++)
+        {
+            float heading = row % 2 == 0 ? 0 : Mathf.PI;
+            float length = traverses[cluster,row] * scale;
+            int count = Mathf.CeilToInt(length / 4);
+            float step = length / count, sum = 0, weights = 0;
+            for (int j = 0; j < count; j++)
+            {
+                float along = (j+.5f)*step;
+                float envelope = SmoothRange(0,20,along) * SmoothRange(0,20,length-along);
+                sum += Mathf.Sin(RouteWave(along,segment,envelope)); weights += envelope;
+            }
+            float mean = sum / Mathf.Max(weights,1);
+            for (int j = 0; j < count; j++)
+            {
+                float along = (j+.5f)*step;
+                float envelope = SmoothRange(0,20,along) * SmoothRange(0,20,length-along);
+                float wave = RouteWave(along,segment,envelope);
+                float angle = heading + Mathf.Asin(Mathf.Clamp(Mathf.Sin(wave)-mean*envelope,-.95f,.95f));
+                AppendRoute(ref pos,ref distance,angle,step);
+            }
+            segment++;
+            if (row == 4) continue;
+            length = Mathf.PI * radii[cluster,row] / (1-ramp);
+            count = Mathf.CeilToInt(length/4); step = length/count;
+            for (int j = 0; j < count; j++)
+            {
+                float t = (j+.5f)/count;
+                float fraction = t < ramp ? t*t/(2*ramp*(1-ramp))
+                    : t > 1-ramp ? 1-(1-t)*(1-t)/(2*ramp*(1-ramp)) : (t-ramp*.5f)/(1-ramp);
+                float angle = heading + (row % 2 == 0 ? 1 : -1)*Mathf.PI*fraction;
+                AppendRoute(ref pos,ref distance,angle,step);
+            }
+            segment++;
+        }
+        routeBounds = new Bounds(route[0],Vector3.zero);
+        foreach (Vector3 p in route) routeBounds.Encapsulate(p);
     }
-
-    float Height(float distance) => 18 * Mathf.Sin(distance / 850) + 5 * Mathf.Sin(distance / 280);
+    Bounds routeBounds;
+    static float SmoothRange(float a, float b, float x) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,x));
+    static float RouteWave(float along, int segment, float envelope) => envelope *
+        (.48f*Mathf.Sin(along/(21+3*Mathf.Sin(segment))+segment) + .12f*Mathf.Sin(along/11+segment*.7f));
+    void AppendRoute(ref Vector3 pos, ref float distance, float angle, float step)
+    {
+        float s = distance + step*.5f;
+        float grade = .032f*Mathf.Cos(s/950) + .035f*Mathf.Cos(s/340) + .022f*Mathf.Cos(s/130);
+        pos += new Vector3(Mathf.Sin(angle),grade,Mathf.Cos(angle)).normalized * step;
+        route.Add(pos); distance += step;
+    }
     Vector3 Side(int i)
     {
         Vector3 tangent = route[Mathf.Min(i + 1, route.Count - 1)] - route[Mathf.Max(i - 1, 0)];
@@ -92,8 +131,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             Vector3 p = route[i];
             var cell = new Vector2Int(Mathf.FloorToInt(p.x / Bucket), Mathf.FloorToInt(p.z / Bucket));
-            for (int x = -2; x <= 2; x++)
-            for (int z = -2; z <= 2; z++)
+            for (int x = -3; x <= 3; x++)
+            for (int z = -3; z <= 3; z++)
             {
                 var key = cell + new Vector2Int(x, z);
                 if (!buckets.TryGetValue(key, out var list)) buckets[key] = list = new List<int>();
@@ -105,7 +144,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         var key = new Vector2Int(Mathf.FloorToInt(x / Bucket), Mathf.FloorToInt(z / Bucket));
         if (!buckets.TryGetValue(key, out var list)) return new Vector2(1000, 0);
-        float best = float.MaxValue, y = 0;
+        float best = float.MaxValue, y = 0, weights = 0;
         Vector2 q = new Vector2(x, z);
         foreach (int i in list)
         {
@@ -113,17 +152,44 @@ public sealed class PrototypeWorld : MonoBehaviour
             Vector2 av = new Vector2(a.x, a.z), d = new Vector2(b.x - a.x, b.z - a.z);
             float t = Mathf.Clamp01(Vector2.Dot(q - av, d) / Mathf.Max(d.sqrMagnitude, .001f));
             float sq = (q - av - d * t).sqrMagnitude;
-            if (sq < best) { best = sq; y = Mathf.Lerp(a.y, b.y, t); }
+            best = Mathf.Min(best, sq);
+            float inv = 1 / (sq + 16);
+            float weight = inv * inv * inv;
+            y += Mathf.Lerp(a.y, b.y, t) * weight;
+            weights += weight;
         }
-        return new Vector2(Mathf.Sqrt(best), y);
+        return new Vector2(Mathf.Sqrt(best), y / Mathf.Max(weights, 1e-20f));
+    }
+    bool NearRoute(float x, float z, float reach)
+    {
+        float limit = reach * reach;
+        for (int i = 0; i < route.Count; i += 8)
+        {
+            float dx = route[i].x-x, dz = route[i].z-z;
+            if (dx*dx + dz*dz < limit) return true;
+        }
+        return false;
+    }
+    static float Noise(float x, float z, int octaves)
+    {
+        float sum = 0, amp = 1, total = 0;
+        for (int i = 0; i < octaves; i++)
+        {
+            sum += (Mathf.PerlinNoise(x+37.21f,z+19.73f)*2-1) * amp;
+            total += amp; amp *= .5f; x *= 2.03f; z *= 2.03f;
+        }
+        return sum / total;
     }
     float Ground(float x, float z)
     {
-        float natural = -20 + 65 * Mathf.PerlinNoise(x * .003f + 31, z * .003f + 17)
-            + 12 * Mathf.PerlinNoise(x * .018f + 4, z * .018f + 8);
+        float hills = Noise(x*.0028f,z*.0028f,4);
+        float detail = Noise(x*.018f+41,z*.018f+7,3);
+        float ridge = 1 - Mathf.Abs(Noise(x*.0018f+83,z*.0018f+29,4));
+        float natural = 24 + 75*hills + 42*Mathf.Max(0,ridge*ridge-.45f) + 18*Mathf.Abs(detail);
         Vector2 info = RoadInfo(x, z);
-        float bank = 7 * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(7, 22, info.x));
-        return Mathf.Lerp(info.y - .45f + bank, natural, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(25, 60, info.x)));
+        if (info.x > 130) return natural;
+        float bank = 13*SmoothRange(5,25,info.x) + 5*detail*SmoothRange(7,24,info.x);
+        return Mathf.Lerp(info.y-.65f+bank, natural, SmoothRange(32,85,info.x));
     }
     GameObject MeshObject(string name, Mesh mesh, Material material, bool collision = false)
     {
@@ -137,18 +203,18 @@ public sealed class PrototypeWorld : MonoBehaviour
     void MakeTerrain()
     {
         const int size = 64, n = 16;
-        // Per-tile material colors keep the terrain compatible with the stock Lit shader.
-        var greens = new Material[5];
-        for (int k = 0; k < greens.Length; k++)
-        {
-            greens[k] = Surface(Color.Lerp(new Color(.15f,.21f,.11f), new Color(.19f,.24f,.14f), k / 4f));
-            greens[k].SetTexture("_BaseMap", GroundTexture());
-        }
-        for (int tx = -3; tx <= 11; tx++)
-        for (int tz = -3; tz <= 10; tz++)
+        var green = Surface(new Color(.16f,.23f,.13f));
+        green.SetTexture("_BaseMap", GroundTexture());
+        const float reach = 440;
+        int minX = Mathf.FloorToInt((routeBounds.min.x-reach)/size);
+        int maxX = Mathf.CeilToInt((routeBounds.max.x+reach)/size);
+        int minZ = Mathf.FloorToInt((routeBounds.min.z-reach)/size);
+        int maxZ = Mathf.CeilToInt((routeBounds.max.z+reach)/size);
+        for (int tx = minX; tx <= maxX; tx++)
+        for (int tz = minZ; tz <= maxZ; tz++)
         {
             float ox = tx * size, oz = tz * size;
-            if (RoadInfo(ox + 32, oz + 32).x > 140) continue;
+            if (!NearRoute(ox+32,oz+32,reach)) continue;
             var verts = new Vector3[(n + 1) * (n + 1)];
             var uv = new Vector2[verts.Length];
             var tris = new List<int>();
@@ -161,11 +227,29 @@ public sealed class PrototypeWorld : MonoBehaviour
                 uv[a] = new Vector2(wx, wz) / 8;
                 if (x < n && z < n) tris.AddRange(new[] { a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2 });
             }
-            var mesh = new Mesh { vertices = verts, uv = uv, triangles = tris.ToArray() };
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            int shade = Mathf.Clamp((int)(Mathf.PerlinNoise(tx * .7f + 12, tz * .7f + 9) * 5), 0, 4);
-            MeshObject("Mountain terrain", mesh, greens[shade], true);
+            var normals = new Vector3[verts.Length];
+            for (int z = 0; z <= n; z++)
+            for (int x = 0; x <= n; x++)
+            {
+                int a = z*(n+1)+x;
+                float wx = ox+x*4, wz = oz+z*4;
+                float left = x > 0 ? verts[a-1].y : Ground(wx-4,wz);
+                float right = x < n ? verts[a+1].y : Ground(wx+4,wz);
+                float back = z > 0 ? verts[a-n-1].y : Ground(wx,wz-4);
+                float front = z < n ? verts[a+n+1].y : Ground(wx,wz+4);
+                normals[a] = new Vector3(left-right,8,back-front).normalized;
+            }
+            var mesh = new Mesh { vertices = verts, uv = uv, triangles = tris.ToArray(), normals = normals };
+            mesh.RecalculateBounds();
+            MeshObject("Mountain terrain", mesh, green, RoadInfo(ox+32,oz+32).x < 115);
         }
+    }
+    float MeshGroundHeight(float x, float z)
+    {
+        float x0 = Mathf.Floor(x/4)*4, z0 = Mathf.Floor(z/4)*4;
+        float fx = (x-x0)/4, fz = (z-z0)/4;
+        float a = Ground(x0,z0), b = Ground(x0+4,z0), c = Ground(x0,z0+4), d = Ground(x0+4,z0+4);
+        return fx+fz <= 1 ? a+(b-a)*fx+(c-a)*fz : d+(c-d)*(1-fx)+(b-d)*(1-fz);
     }
     Texture2D groundTexture;
     Texture2D GroundTexture()
@@ -224,19 +308,22 @@ public sealed class PrototypeWorld : MonoBehaviour
         trunk = Surface(new Color(.22f, .13f, .075f)); trunk.enableInstancing = true;
         pineMesh = mesh;
         var random = new System.Random(941);
-        var batch = new List<Matrix4x4>(1023);
-        for (int i = 0; i < 18000; i++)
+        var groups = new Dictionary<Vector2Int,List<Matrix4x4>>();
+        for (int i = 0; i < 36000; i++)
         {
-            float x = (float)random.NextDouble() * 850 - 100;
-            float z = (float)random.NextDouble() * 760 - 140;
+            float x = Mathf.Lerp(routeBounds.min.x-220,routeBounds.max.x+220,(float)random.NextDouble());
+            float z = Mathf.Lerp(routeBounds.min.z-220,routeBounds.max.z+220,(float)random.NextDouble());
             var info = RoadInfo(x, z);
-            if (info.x < 12 || info.x > 120) continue;
+            if (info.x < 12 || !NearRoute(x,z,210)) continue;
             float scale = .65f + (float)random.NextDouble() * .9f;
-            batch.Add(Matrix4x4.TRS(new Vector3(x, Ground(x,z) - .5f, z),
+            var key = new Vector2Int(Mathf.FloorToInt(x/128),Mathf.FloorToInt(z/128));
+            if (!groups.TryGetValue(key,out var batch)) groups[key] = batch = new List<Matrix4x4>();
+            batch.Add(Matrix4x4.TRS(new Vector3(x, MeshGroundHeight(x,z) - .35f, z),
                 Quaternion.Euler(0, (float)random.NextDouble() * 360, 0), Vector3.one * scale));
-            if (batch.Count == 1023) { forestBatches.Add(batch.ToArray()); batch.Clear(); }
         }
-        if (batch.Count > 0) forestBatches.Add(batch.ToArray());
+        foreach (var group in groups.Values)
+            for (int start = 0; start < group.Count; start += 1023)
+                forestBatches.Add(group.GetRange(start,Mathf.Min(1023,group.Count-start)).ToArray());
     }
     Material trunk;
     void Update()
@@ -254,8 +341,44 @@ public sealed class PrototypeWorld : MonoBehaviour
         Ribbon("Left edge", -3.84f, -3.72f, .105f, white, false, false);
         Ribbon("Right edge", 3.72f, 3.84f, .105f, white, false, false);
         Ribbon("Center dashes", -.055f, .055f, .11f, yellow, false, true);
+        BuildShoulder(-1);
+        BuildShoulder(1);
         BuildGuardrail(-1);
         BuildGuardrail(1);
+    }
+
+    void BuildShoulder(float sign)
+    {
+        var verts = new List<Vector3>(); var tris = new List<int>();
+        float[] offsets = { 4, 5.3f, 7.5f, 10 };
+        for (int i = 0; i < route.Count; i++)
+        {
+            for (int j = 0; j < offsets.Length; j++)
+            {
+                Vector3 p = route[i] + Side(i) * (sign*offsets[j]);
+                float ground = MeshGroundHeight(p.x,p.z);
+                if (j == 0) p.y += .08f;
+                else if (j == 3) p.y = ground + .015f;
+                else p.y = Mathf.Max(p.y - (j == 1 ? .08f : .15f), ground + .025f);
+                verts.Add(p);
+            }
+            if (i == 0) continue;
+            for (int j = 0; j < 3; j++)
+            {
+                int a = (i-1)*4+j;
+                // Wind upward on both sides of the road.
+                if (sign > 0) tris.AddRange(new[] { a,a+4,a+1, a+1,a+4,a+5 });
+                else tris.AddRange(new[] { a,a+1,a+4, a+1,a+5,a+4 });
+            }
+        }
+        var uv = new List<Vector2>(verts.Count);
+        foreach (var p in verts) uv.Add(new Vector2(p.x,p.z)/4);
+        var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        mesh.SetVertices(verts); mesh.SetTriangles(tris,0); mesh.SetUVs(0,uv);
+        mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        var gravel = Surface(new Color(.24f,.22f,.17f));
+        gravel.SetTexture("_BaseMap",GroundTexture());
+        MeshObject("Gravel shoulder",mesh,gravel,true);
     }
 
     // Sweep both faces along the same samples as the road. Collision uses

@@ -24,10 +24,19 @@ public sealed class DriveController : MonoBehaviour
     float rpm = 900, shiftTime;
     Vector3 wallNormal;
     bool hitGuardrail;
+    float lateralAcceleration, longitudinalAcceleration;
+    Quaternion slopeRotation = Quaternion.identity;
+    Vector3 bodySpring, springVelocity;
+    float heave;
+    CarPresentation presentation;
+    readonly RaycastHit[] wheelHits = new RaycastHit[16];
+    readonly float[] wheelHeights = { .39f, .39f, .39f, .39f };
+    Vector3 groundNormal = Vector3.up;
     static readonly float[] Ratios = { 3.60f, 2.35f, 1.72f, 1.34f, 1.08f, .88f };
     static readonly float[] DriveScale = { 1, .86f, .73f, .62f, .53f, .46f };
 
     void Awake() { controller = GetComponent<CharacterController>(); }
+    void Start() { presentation = GetComponent<CarPresentation>(); }
 
     // CharacterController is advanced on the render frame so the camera and
     // visible car sample the same pose. Small substeps retain tire stability.
@@ -52,6 +61,7 @@ public sealed class DriveController : MonoBehaviour
         steering = Mathf.MoveTowards(steering, steer, steeringResponse * dt);
         Vector3 forward = transform.forward, right = transform.right;
         float longitudinal = Vector3.Dot(velocity, forward);
+        float previousLongitudinal = longitudinal;
         shiftTime = Mathf.Max(0, shiftTime - dt);
         float wheelRpm = Mathf.Max(0, longitudinal) / (2 * Mathf.PI * .39f) * 60;
         float gearRpm = wheelRpm * Ratios[gear - 1] * 6.8f;
@@ -64,9 +74,10 @@ public sealed class DriveController : MonoBehaviour
         if (throttle > 0)
         {
             reverseTime = 0;
+            float torque = .82f + .22f * Mathf.Sin(Mathf.Clamp01((rpm - 900) / 5600) * Mathf.PI);
             longitudinal = longitudinal < -.1f
                 ? Mathf.MoveTowards(longitudinal, 0, brakeStrength * dt)
-                : longitudinal + acceleration * dt * DriveScale[gear - 1] * (shiftTime > 0 ? .2f : 1);
+                : longitudinal + acceleration * dt * DriveScale[gear - 1] * torque * (shiftTime > 0 ? .2f : 1);
         }
         else if (brake > 0)
         {
@@ -84,7 +95,14 @@ public sealed class DriveController : MonoBehaviour
         }
         else { reverseTime = 0; longitudinal = Mathf.MoveTowards(longitudinal, 0, .85f * dt); }
         longitudinal = Mathf.MoveTowards(longitudinal, 0, handbrakeDeceleration * handbrake * dt);
+        // Gravity projected along the road. Keep the effect modest for arcade handling.
+        if (Mathf.Abs(previousLongitudinal) > .25f || throttle > 0 || brake > 0)
+            longitudinal += Mathf.Clamp(24 * Vector3.Dot(groundNormal, forward), -4, 4) * .65f * dt;
+        float blend = 1 - Mathf.Exp(-8 * dt);
+        longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,
+            Mathf.Clamp((longitudinal - previousLongitudinal) / dt, -20, 20), blend);
         velocity += forward * (longitudinal - Vector3.Dot(velocity, forward));
+        Vector3 beforeTires = velocity;
         float angle = steering * Mathf.Lerp(.82f, .36f, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(8, 33, Mathf.Abs(longitudinal))));
         float sub = dt / 4;
         for (int i = 0; i < 4; i++)
@@ -113,6 +131,8 @@ public sealed class DriveController : MonoBehaviour
             transform.Rotate(0, turn * Mathf.Rad2Deg, 0, Space.World);
         }
         velocity.y = 0;
+        float lateralNow = Vector3.Dot((velocity - beforeTires) / dt, transform.right);
+        lateralAcceleration = Mathf.Lerp(lateralAcceleration, Mathf.Clamp(lateralNow, -13, 13), blend);
         velocity = Vector3.ClampMagnitude(velocity, maxSpeed);
         vertical = controller.isGrounded ? -2 : vertical - 24 * dt;
         wallNormal = Vector3.zero;
@@ -139,11 +159,55 @@ public sealed class DriveController : MonoBehaviour
             }
             yawRate *= Mathf.Exp(-8 * dt);
         }
-        if (bodyVisual)
+    }
+
+    void LateUpdate()
+    {
+        if (!bodyVisual || Time.deltaTime <= 0) return;
+        float dt = Mathf.Min(Time.deltaTime, .05f);
+        int grounded = 0;
+        Vector3 normalSum = Vector3.zero;
+        for (int i = 0; i < 4; i++)
         {
-            bodyVisual.localRotation = Quaternion.Slerp(bodyVisual.localRotation,
-                Quaternion.Euler(0, 0, -steering * Mathf.Clamp01(Speed / 15) * 4), 1 - Mathf.Exp(-8 * dt));
+            float x = i % 2 == 0 ? -.90f : .90f;
+            float z = i < 2 ? 1.22f : -1.22f;
+            Vector3 origin = transform.TransformPoint(new Vector3(x, .95f, z));
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, wheelHits, 1.6f,
+                ~0, QueryTriggerInteraction.Ignore);
+            float nearest = float.MaxValue;
+            RaycastHit best = default;
+            for (int j = 0; j < count; j++)
+            {
+                var h = wheelHits[j];
+                if (!h.collider || h.collider.transform == transform || h.collider.transform.IsChildOf(transform)
+                    || h.normal.y < .5f || h.distance >= nearest) continue;
+                nearest = h.distance; best = h;
+            }
+            float targetHeight = .27f;
+            if (nearest < float.MaxValue)
+            {
+                targetHeight = Mathf.Clamp(transform.InverseTransformPoint(best.point).y + .39f, .22f, .57f);
+                normalSum += best.normal; grounded++;
+            }
+            wheelHeights[i] = Mathf.Lerp(wheelHeights[i], targetHeight, 1 - Mathf.Exp(-18 * dt));
+            if (presentation) presentation.SetWheelHeight(i, wheelHeights[i]);
         }
+        if (grounded > 0) groundNormal = (normalSum / grounded).normalized;
+        else groundNormal = Vector3.up;
+        Vector3 localNormal = transform.InverseTransformDirection(groundNormal);
+        Quaternion slopeTarget = Quaternion.FromToRotation(Vector3.up, localNormal);
+        slopeRotation = Quaternion.Slerp(slopeRotation, slopeTarget, 1 - Mathf.Exp(-12 * dt));
+        heave = Mathf.Clamp(((wheelHeights[0]+wheelHeights[1]+wheelHeights[2]+wheelHeights[3]) * .25f - .39f) * .35f, -.05f, .05f);
+        // Positive roll around local +Z leans the roof left in a right turn.
+        float pitch = Mathf.Clamp(-longitudinalAcceleration * .005f, -.065f, .05f);
+        float roll = Mathf.Clamp(lateralAcceleration * .006f, -.075f, .075f);
+        bodySpring = Vector3.SmoothDamp(bodySpring, new Vector3(pitch, heave, roll),
+            ref springVelocity, .16f, Mathf.Infinity, dt);
+        Quaternion bodyRotation = slopeRotation * Quaternion.Euler(
+            bodySpring.x * Mathf.Rad2Deg, 0, bodySpring.z * Mathf.Rad2Deg);
+        Vector3 pivot = new Vector3(0, .55f, 0);
+        bodyVisual.localRotation = bodyRotation;
+        bodyVisual.localPosition = pivot - bodyRotation * pivot + Vector3.up * bodySpring.y;
     }
 
     void OnControllerColliderHit(ControllerColliderHit hit)
