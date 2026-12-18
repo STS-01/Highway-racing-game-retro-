@@ -233,7 +233,15 @@ public sealed class DriveController : MonoBehaviour
             // Body follows the actual travel direction plus slide angle.
             // Same-direction throttle and steering preserve the slide after
             // releasing Space; countersteer or neutral unwinds it smoothly.
-            float offset = Mathf.MoveTowards(oldOffset,offsetGoal,dt*(opposite ? 100f : 65f));
+            // Build the slide quickly, then ease the final few degrees in.
+            // Countersteering and drift release retain their responsive rates.
+            float error = Mathf.Abs(offsetGoal-oldOffset);
+            bool buildingAngle = !opposite && arcadeDirection*oldOffset >= 0
+                && arcadeDirection*offsetGoal > arcadeDirection*oldOffset;
+            float step = dt*(opposite ? 100f : 65f);
+            if (buildingAngle)
+                step = Mathf.Min(step,error*(1-Mathf.Exp(-8.5f*dt)));
+            float offset = error < .06f ? offsetGoal : Mathf.MoveTowards(oldOffset,offsetGoal,step);
             float bodyYaw = travelYaw+offset;
             yawRate = Mathf.DeltaAngle(transform.eulerAngles.y,bodyYaw)*Mathf.Deg2Rad/dt;
             transform.rotation = Quaternion.Euler(0,bodyYaw,0);

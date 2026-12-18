@@ -16,7 +16,8 @@ public sealed class DrivingCamera : MonoBehaviour
     int mode;
     float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
     float followYaw, yawVelocity, speedEffect, accelerationEffect, fovVelocity;
-    float previousSpeed;
+    float previousSpeed, bumperYaw, bumperYawVelocity;
+    Vector3 bumperOffset;
     Vector3 lastMouse, followPivot, followPosition;
     bool initialized;
 
@@ -76,6 +77,9 @@ public sealed class DrivingCamera : MonoBehaviour
             followPivot = target.position + Vector3.up*.95f;
             followPosition = followPivot + Quaternion.Euler(chasePitch,followYaw,0)*Vector3.back*chaseDistance;
             yawVelocity = 0;
+            bumperYaw = chassisYaw;
+            bumperYawVelocity = 0;
+            bumperOffset = target.rotation*new Vector3(0,.62f,1.94f*CarPresentation.LengthScale+speedEffect*.05f);
             previousSpeed = speed;
             initialized = true;
         }
@@ -130,17 +134,21 @@ public sealed class DrivingCamera : MonoBehaviour
         }
         else
         {
-            // Keep the existing bumper camera placement.
-            Vector3 offset = new Vector3(0,.62f,1.94f*CarPresentation.LengthScale+speedEffect*.05f);
-            transform.SetPositionAndRotation(target.TransformPoint(offset),target.rotation);
+            // Follow translation immediately but cushion the rotational
+            // swing of the nose. Look slightly into the direction of travel
+            // during slides, keeping the horizon stable and input readable.
+            Vector3 offset = target.rotation*new Vector3(0,.62f,1.94f*CarPresentation.LengthScale+speedEffect*.05f);
+            bumperOffset = Vector3.Lerp(bumperOffset,offset,1-Mathf.Exp(-dt/.075f));
+            bumperYaw = Mathf.SmoothDampAngle(bumperYaw,desiredYaw,ref bumperYawVelocity,.22f,170,dt);
+            transform.SetPositionAndRotation(target.position+bumperOffset,Quaternion.Euler(0,bumperYaw,0));
             followPivot=target.position+Vector3.up*.95f;
         }
 
         float baseFov = mode == 1 ? 72 : 70;
-        float desiredFov = baseFov + speedEffect*10 + accelerationEffect*2.5f;
+        float desiredFov = baseFov + speedEffect*(mode==1 ? 5 : 10) + accelerationEffect*(mode==1 ? .8f : 2.5f);
         view.fieldOfView = Mathf.SmoothDamp(view.fieldOfView,desiredFov,ref fovVelocity,.28f,30,dt);
         float wind = Mathf.SmoothStep(0,1,Mathf.InverseLerp(12,34,speed));
-        streaks.Render(view,wind,dt);
+        streaks.Render(view,wind*(mode==1 ? .4f : 1),dt);
     }
 
     void OnDestroy() { if (streaks != null) streaks.Dispose(); }

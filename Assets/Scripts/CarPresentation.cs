@@ -11,12 +11,14 @@ public sealed class CarPresentation : MonoBehaviour
     Transform exterior, cabin, body;
     readonly Transform[] mounts = new Transform[4], wheels = new Transform[4], pods = new Transform[2];
     readonly Light[] lamps = new Light[2];
+    readonly Transform[] popupInternals = new Transform[2];
     readonly ParticleSystem[] smoke = new ParticleSystem[2];
     readonly Trail[] trails = new Trail[2];
     readonly RaycastHit[] groundHits = new RaycastHit[12];
     Material paint, dark, glass, metal, red, lens, brakeLens, skidMaterial;
     float lampAngle;
-    const float PopupAngle = -24f, BeamPitch = 7f;
+    const float PopupAngle = -24f, BeamPitch = -1.0f, PopupHingeZ = 1.245f;
+    static readonly Vector3 LampFaceCenter = new Vector3(0,-.155f,.4575f);
     bool lightsOn = true;
     public bool LightsOn => lightsOn;
 
@@ -71,28 +73,56 @@ public sealed class CarPresentation : MonoBehaviour
         bool facing = Vector3.Dot(Vector3.Cross(b-a,c-a),outward) >= 0;
         MeshPart(parent,name,new[] {a,b,c,d},facing ? new[] {0,1,2,0,2,3} : new[] {0,2,1,0,3,2},mat);
     }
-    // One hinged wedge: the painted top and charcoal side panels meet the
-    // rectangular lamp face, rather than a separate floating lens and lid.
-    void BuildPopupHousing(Transform pod, Material housing)
+    // Follow the exact two top sections of the generated hood. A recessed
+    // lamp face folds under this painted, nearly flush lid when switched off.
+    static float HoodTop(float z)
     {
-        const float w = .225f;
-        Vector3 bl = new Vector3(-w,.022f,.015f), br = new Vector3(w,.022f,.015f);
-        Vector3 tl = new Vector3(-w,.035f,.50f), tr = new Vector3(w,.035f,.50f);
-        Vector3 fl = new Vector3(-w,-.155f,.415f), fr = new Vector3(w,-.155f,.415f);
+        return z <= 1.50f
+            ? Mathf.Lerp(.79f,.75f,Mathf.InverseLerp(.72f,1.50f,z))
+            : Mathf.Lerp(.75f,.69f,Mathf.InverseLerp(1.50f,1.79f,z));
+    }
+    static float LidHeight(float z) => HoodTop(PopupHingeZ+z)-HoodTop(PopupHingeZ);
+    void LidStrip(Transform pod, float halfWidth, float from, float to, float lift, Material mat)
+    {
+        Panel(pod,"Hood fitted lid",
+            new Vector3(-halfWidth,LidHeight(from)+lift,from),
+            new Vector3(halfWidth,LidHeight(from)+lift,from),
+            new Vector3(halfWidth,LidHeight(to)+lift,to),
+            new Vector3(-halfWidth,LidHeight(to)+lift,to),Vector3.up,mat);
+    }
+
+    Transform BuildPopupHousing(Transform pod, Material housing, Material seam)
+    {
+        const float w = .205f, back = .015f, split = 1.50f-PopupHingeZ, tip = .50f;
+        // Thin perimeter seam and paint inset. Both match the hood slope,
+        // leaving no raised block or exposed lens when the lid is shut.
+        LidStrip(pod,w,back,split,.004f,seam);
+        LidStrip(pod,w,split,tip,.004f,seam);
+        LidStrip(pod,w-.006f,back+.006f,split,.007f,paint);
+        LidStrip(pod,w-.006f,split,tip-.006f,.007f,paint);
+
+        var internals = Group("Recessed lamp assembly",pod);
+        Vector3 bl = new Vector3(-w,LidHeight(back),back), br = new Vector3(w,LidHeight(back),back);
+        Vector3 ml = new Vector3(-w,LidHeight(split),split), mr = new Vector3(w,LidHeight(split),split);
+        Vector3 tl = new Vector3(-w,LidHeight(tip),tip), tr = new Vector3(w,LidHeight(tip),tip);
+        Vector3 fl = new Vector3(-w,-.245f,.415f), fr = new Vector3(w,-.245f,.415f);
         Vector3 rl = new Vector3(-w,-.045f,.035f), rr = new Vector3(w,-.045f,.035f);
-        Panel(pod,"Painted popup lid",bl,br,tr,tl,Vector3.up,paint);
-        Panel(pod,"Left housing cheek",bl,tl,fl,rl,Vector3.left,housing);
-        Panel(pod,"Right housing cheek",br,rr,fr,tr,Vector3.right,housing);
-        Panel(pod,"Lamp face backing",tl,tr,fr,fl,Vector3.forward,housing);
-        Panel(pod,"Housing underside",rl,fl,fr,rr,Vector3.down,housing);
-        Panel(pod,"Hinge backing",bl,rl,rr,br,Vector3.back,housing);
-        Vector3 faceCenter = new Vector3(0,-.060f,.4575f);
+        Vector3 ll = Vector3.Lerp(rl,fl,.5f), lr = Vector3.Lerp(rr,fr,.5f);
+        Panel(internals,"Left rear cheek",bl,ml,ll,rl,Vector3.left,housing);
+        Panel(internals,"Left front cheek",ml,tl,fl,ll,Vector3.left,housing);
+        Panel(internals,"Right rear cheek",br,rr,lr,mr,Vector3.right,housing);
+        Panel(internals,"Right front cheek",mr,lr,fr,tr,Vector3.right,housing);
+        Panel(internals,"Lamp face backing",tl,tr,fr,fl,Vector3.forward,housing);
+        Panel(internals,"Housing underside",rl,fl,fr,rr,Vector3.down,housing);
+        Panel(internals,"Hinge backing",bl,rl,rr,br,Vector3.back,housing);
         Quaternion faceRotation = Quaternion.Euler(-PopupAngle,0,0);
         Vector3 faceNormal = faceRotation*Vector3.forward;
-        Box(pod,"Rectangular lamp surround",faceCenter+faceNormal*.012f,
-            new Vector3(.435f,.193f,.024f),dark,new Vector3(-PopupAngle,0,0));
-        Box(pod,"Recessed rectangular lamp",faceCenter+faceNormal*.026f,
-            new Vector3(.374f,.145f,.018f),lens,new Vector3(-PopupAngle,0,0));
+        Box(internals,"Rectangular lamp surround",LampFaceCenter+faceNormal*.012f,
+            new Vector3(.393f,.177f,.024f),dark,new Vector3(-PopupAngle,0,0));
+        Box(internals,"Recessed rectangular lamp",LampFaceCenter+faceNormal*.026f,
+            new Vector3(.340f,.131f,.018f),lens,new Vector3(-PopupAngle,0,0));
+        internals.gameObject.SetActive(false);
+        return internals;
     }
     void TirePart(Transform parent, float radius, float width, Material mat)
     {
@@ -182,17 +212,19 @@ public sealed class CarPresentation : MonoBehaviour
             TirePart(wheels[i],.065f,.20f,dark);
         }
         Material lampHousing=Mat(new Color(.105f,.115f,.13f),.32f);
+        Material lidSeam=Mat(new Color(.35f,.35f,.32f),.42f);
         for (int i=0;i<2;i++)
         {
-            float x=i==0 ? -.50f : .50f;
-            pods[i]=Group("Headlight lid hinge",exterior); pods[i].localPosition=new Vector3(x,.748f,1.245f);
-            BuildPopupHousing(pods[i],lampHousing);
-            Box(exterior,"Lamp recess",new Vector3(x,.714f,1.53f),new Vector3(.46f,.033f,.43f),dark);
+            float x=i==0 ? -.45f : .45f;
+            pods[i]=Group("Headlight lid hinge",exterior);
+            pods[i].localPosition=new Vector3(x,HoodTop(PopupHingeZ),PopupHingeZ);
+            popupInternals[i]=BuildPopupHousing(pods[i],lampHousing,lidSeam);
             var go=new GameObject("Headlight"); go.transform.SetParent(pods[i],false);
-            go.transform.localPosition=new Vector3(0,-.060f,.4575f) + Quaternion.Euler(-PopupAngle,0,0)*Vector3.forward*.055f; go.transform.localRotation=Quaternion.Euler(BeamPitch,i==0 ? -5 : 5,0);
+            go.transform.localPosition=LampFaceCenter + Quaternion.Euler(-PopupAngle,0,0)*Vector3.forward*.055f;
+            go.transform.localRotation=Quaternion.Euler(BeamPitch,i==0 ? -5 : 5,0);
             lamps[i]=go.AddComponent<Light>(); lamps[i].type=LightType.Spot;
-            lamps[i].color=new Color(1,.90f,.74f); lamps[i].range=65; lamps[i].spotAngle=72;
-            lamps[i].innerSpotAngle=35; lamps[i].intensity=155; lamps[i].shadows=LightShadows.Soft;
+            lamps[i].color=new Color(1,.90f,.74f); lamps[i].range=65; lamps[i].spotAngle=64;
+            lamps[i].innerSpotAngle=26; lamps[i].intensity=110; lamps[i].shadows=LightShadows.Soft;
         }
         for (int i=0;i<2;i++) { smoke[i]=MakeSmoke(i==0 ? -.75f : .75f); trails[i]=MakeTrail(); }
     }
@@ -257,6 +289,8 @@ public sealed class CarPresentation : MonoBehaviour
         for (int i=0;i<2;i++)
         {
             pods[i].localRotation=Quaternion.Euler(lampAngle,0,0);
+            bool emerged = Mathf.Abs(lampAngle)>1.5f;
+            if (popupInternals[i].gameObject.activeSelf != emerged) popupInternals[i].gameObject.SetActive(emerged);
             lamps[i].transform.localRotation=Quaternion.Euler(-lampAngle,0,0) * Quaternion.Euler(BeamPitch,i==0 ? -5 : 5,0);
             lamps[i].enabled=lightsOn;
         }
