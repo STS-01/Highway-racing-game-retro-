@@ -1,6 +1,7 @@
 extends Node3D
 
 const CAR_SCRIPT = preload("res://scripts/player_car.gd")
+const VALLEY_SCRIPT = preload("res://scripts/valley.gd")
 var hud: CanvasLayer
 var timer := 360.0
 var race_started := false
@@ -53,8 +54,8 @@ func _build_environment() -> void:
     sky_mat.ground_horizon_color = Color(0.08, 0.075, 0.08)
     env.sky.sky_material = sky_mat
     env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-    env.ambient_light_color = Color(0.38, 0.40, 0.52)
-    env.ambient_light_energy = 0.82
+    env.ambient_light_color = Color(0.48, 0.50, 0.59)
+    env.ambient_light_energy = 1.05
     env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
     env.tonemap_exposure = 1.05
     env.glow_enabled = true
@@ -74,7 +75,7 @@ func _build_environment() -> void:
     var sun := DirectionalLight3D.new()
     sun.rotation_degrees = Vector3(-48, -25, 0)
     sun.light_color = Color(0.55, 0.62, 0.9)
-    sun.light_energy = 0.32
+    sun.light_energy = 0.65
     sun.shadow_enabled = true
     sun.directional_shadow_max_distance = 100.0
     add_child(sun)
@@ -107,12 +108,11 @@ func _build_environment() -> void:
 func _build_track() -> void:
     track_points = _generate_route()
 
-    # The verge shares the road frame and supports scenery out to 34 m.
-    var terrain := MeshInstance3D.new()
-    terrain.name = "RoadsideTerrain"
-    terrain.mesh = _make_ribbon(track_points, 24.0, 0.0)
-    terrain.material_override = _material(Color(0.105, 0.15, 0.105))
-    add_child(terrain)
+    var valley := Node3D.new()
+    valley.name = "MountainValley"
+    valley.set_script(VALLEY_SCRIPT)
+    add_child(valley)
+    valley.build(track_points)
 
     var road := MeshInstance3D.new()
     road.name = "ContinuousTougeAsphalt"
@@ -155,37 +155,12 @@ func _build_track() -> void:
 
     _add_corner_markers()
     _build_guardrails(track_points)
-    _scatter_terrain()
     _build_racing_line()
 
     # Finish gantry / line at the far end of the route.
     finish_position = track_points[track_points.size() - 1]
     _add_finish_line(finish_position)
     _add_start_line(track_points[0])
-
-    # Deterministic scenery follows the route without blocking the carriageway.
-    var rng := RandomNumberGenerator.new()
-    rng.seed = 4172
-    for i in range(440):
-        var index := rng.randi_range(0, track_points.size() - 2)
-        var center := track_points[index]
-        var tangent := (track_points[index + 1] - center).normalized()
-        var side := Vector3.UP.cross(tangent).normalized()
-        var sign := 1.0 if i % 2 == 0 else -1.0
-        var tree_pos := center + side * sign * rng.randf_range(8.0, 10.5)
-        if _distance_to_route(tree_pos) > 7.5:
-            _add_tree(tree_pos)
-    for i in range(100):
-        var index := floori(float(i) * (track_points.size() - 2) / 100.0)
-        var center := track_points[index]
-        var side := Vector3.UP.cross(track_points[index + 1] - center).normalized()
-        var sign := 1.0 if i % 2 == 0 else -1.0
-        var mountain_base := center + side * sign * 130.0 - Vector3.UP * 28.0
-        # Reject peaks whose footprint would intersect another stretch of road.
-        if _distance_to_route(mountain_base) > 65.0:
-            _add_mountain(mountain_base, 42.0, rng.randf_range(50.0, 85.0))
-        if i % 3 == 0:
-            _add_japanese_road_sign(center + side * sign * 6.6, track_points[index + 1] - center, i)
 
 var hairpin_samples: Array[Vector2i] = []
 
