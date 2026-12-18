@@ -67,7 +67,7 @@ func _build_environment() -> void:
     # SSIL requires Forward+, while this project uses GL Compatibility.
     env.fog_enabled = true
     env.fog_light_color = Color(0.12, 0.14, 0.20)
-    env.fog_density = 0.004
+    env.fog_density = 0.003
     env.fog_sky_affect = 0.45
     world.environment = env
     add_child(world)
@@ -113,6 +113,7 @@ func _build_track() -> void:
     valley.set_script(VALLEY_SCRIPT)
     add_child(valley)
     valley.build(track_points)
+    _build_shoulders(valley)
 
     var road := MeshInstance3D.new()
     road.name = "ContinuousTougeAsphalt"
@@ -161,6 +162,60 @@ func _build_track() -> void:
     finish_position = track_points[track_points.size() - 1]
     _add_finish_line(finish_position)
     _add_start_line(track_points[0])
+
+func _build_shoulders(valley: Node3D) -> void:
+    # Join both asphalt edges to the sampled terrain to close the visible gap.
+    for sign_side in [-1.0, 1.0]:
+        var vertices := PackedVector3Array()
+        var normals := PackedVector3Array()
+        var colors := PackedColorArray()
+        var indices := PackedInt32Array()
+        var offsets := [4.0, 5.3, 7.5, 10.0]
+        for i in range(track_points.size()):
+            var tangent := (track_points[mini(i + 1, track_points.size() - 1)] - track_points[maxi(i - 1, 0)]).normalized()
+            var side := Vector3.UP.cross(tangent).normalized() * float(sign_side)
+            for j in range(offsets.size()):
+                var p: Vector3 = track_points[i] + side * float(offsets[j])
+                var ground: float = valley._mesh_height_at(p.x, p.z)
+                if j == 0:
+                    p.y += 0.12
+                elif j == 1:
+                    p.y = maxf(p.y - 0.08, ground + 0.025)
+                elif j == 2:
+                    p.y = maxf(p.y - 0.15, ground + 0.025)
+                else:
+                    p.y = ground + 0.015
+                vertices.append(p)
+                normals.append(Vector3.UP)
+                colors.append([Color(0.23, 0.22, 0.19), Color(0.22, 0.20, 0.16),
+                    Color(0.17, 0.19, 0.12), Color(0.15, 0.22, 0.13)][j])
+        for i in range(track_points.size() - 1):
+            for j in range(3):
+                var a := i * 4 + j
+                if sign_side > 0.0:
+                    indices.append_array(PackedInt32Array([a, a + 1, a + 4, a + 1, a + 5, a + 4]))
+                else:
+                    indices.append_array(PackedInt32Array([a, a + 4, a + 1, a + 1, a + 4, a + 5]))
+        var arrays := []
+        arrays.resize(Mesh.ARRAY_MAX)
+        arrays[Mesh.ARRAY_VERTEX] = vertices
+        arrays[Mesh.ARRAY_NORMAL] = normals
+        arrays[Mesh.ARRAY_COLOR] = colors
+        arrays[Mesh.ARRAY_INDEX] = indices
+        var mesh := ArrayMesh.new()
+        mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+        var shoulder := MeshInstance3D.new()
+        shoulder.name = "GravelShoulder"
+        shoulder.mesh = mesh
+        shoulder.material_override = valley.surface
+        add_child(shoulder)
+        var body := StaticBody3D.new()
+        var collision := CollisionShape3D.new()
+        var shape := mesh.create_trimesh_shape()
+        shape.backface_collision = true
+        collision.shape = shape
+        body.add_child(collision)
+        shoulder.add_child(body)
 
 var hairpin_samples: Array[Vector2i] = []
 
