@@ -17,6 +17,15 @@ public sealed class PrototypeWorld : MonoBehaviour
     Material[] pineShades;
     Material rock;
     Mesh rockMesh;
+    Transform playerCar;
+    Mesh streetMesh;
+    Material streetMetal, streetHousing, streetGlow;
+    readonly List<Matrix4x4> streetBars = new List<Matrix4x4>(), streetCases = new List<Matrix4x4>(), streetFaces = new List<Matrix4x4>();
+    readonly List<Vector3> streetPositions = new List<Vector3>(), streetDirections = new List<Vector3>();
+    readonly Light[] streetPool = new Light[8];
+    readonly int[] nearestStreet = new int[8];
+    readonly float[] streetDistances = new float[8];
+    float nextStreetUpdate;
     const float Bucket = 32;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -58,6 +67,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         var details = gameObject.AddComponent<CourseDetails>();
         details.Build(route);
         MakeCar();
+        MakeStreetlights();
         gameObject.AddComponent<TougeWeather>();
         MakeLighting();
     }
@@ -434,6 +444,84 @@ public sealed class PrototypeWorld : MonoBehaviour
             for (int start = 0; start < group.Count; start += 1023)
                 rockBatches.Add(group.GetRange(start,Mathf.Min(1023,group.Count-start)).ToArray());
     }
+    static Matrix4x4 StreetBox(Vector3 pos, Quaternion rot, Vector3 size)
+        => Matrix4x4.TRS(pos,rot,size);
+
+    void MakeStreetlights()
+    {
+        var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cube.SetActive(false);
+        streetMesh = cube.GetComponent<MeshFilter>().sharedMesh;
+        Destroy(cube);
+        streetMetal = Surface(new Color(.23f,.26f,.29f),.55f);
+        streetHousing = Surface(new Color(.085f,.10f,.12f),.45f);
+        streetGlow = Surface(new Color(.95f,.75f,.44f),.45f);
+        streetGlow.EnableKeyword("_EMISSION");
+        streetGlow.SetColor("_EmissionColor",new Color(1,.68f,.32f)*2.5f);
+        streetMetal.enableInstancing = streetHousing.enableInstancing = streetGlow.enableInstancing = true;
+        float distance = 0, next = 12;
+        int sideSign = 1;
+        for (int i=1; i<route.Count-1; i++)
+        {
+            distance += Vector3.Distance(route[i-1],route[i]);
+            if (distance < next) continue;
+            next = distance + 38;
+            Vector3 side = Side(i)*sideSign;
+            sideSign = -sideSign;
+            Vector3 foot = route[i] + side*6.3f;
+            foot.y = Mathf.Max(route[i].y-.08f,MeshGroundHeight(foot.x,foot.z));
+            Vector3 inward = -side;
+            Vector3 top = foot + Vector3.up*5.8f;
+            Quaternion facing = Quaternion.LookRotation(inward,Vector3.up);
+            streetBars.Add(StreetBox(foot+Vector3.up*2.9f,Quaternion.identity,new Vector3(.15f,5.8f,.15f)));
+            streetBars.Add(StreetBox(foot+Vector3.up*.13f,Quaternion.identity,new Vector3(.42f,.26f,.42f)));
+            Vector3 arm = inward*1.7f + Vector3.up*.12f;
+            streetBars.Add(StreetBox(top+arm*.5f,Quaternion.FromToRotation(Vector3.up,arm.normalized),
+                new Vector3(.12f,arm.magnitude,.12f)));
+            Vector3 fixture = top + arm;
+            streetCases.Add(StreetBox(fixture,facing,new Vector3(.43f,.18f,.95f)));
+            streetFaces.Add(StreetBox(fixture-Vector3.up*.10f,facing,new Vector3(.34f,.035f,.78f)));
+            streetPositions.Add(fixture-Vector3.up*.15f);
+            streetDirections.Add((Vector3.down+inward*.22f).normalized);
+        }
+        for (int i=0;i<streetPool.Length;i++)
+        {
+            var go = new GameObject("Nearby street light");
+            go.transform.SetParent(transform,false);
+            var light = go.AddComponent<Light>(); light.type=LightType.Spot;
+            light.color=new Color(1,.74f,.44f); light.range=22; light.spotAngle=100;
+            light.innerSpotAngle=65; light.intensity=65; light.shadows=LightShadows.None;
+            light.enabled=false; streetPool[i]=light;
+        }
+    }
+
+    void UpdateStreetlights()
+    {
+        if (!playerCar || Time.time < nextStreetUpdate) return;
+        nextStreetUpdate = Time.time + .2f;
+        for (int i=0;i<nearestStreet.Length;i++)
+        { nearestStreet[i]=-1; streetDistances[i]=60*60; }
+        for (int s=0;s<streetPositions.Count;s++)
+        {
+            float d=(streetPositions[s]-playerCar.position).sqrMagnitude;
+            for (int j=0;j<nearestStreet.Length;j++)
+            {
+                if (d>=streetDistances[j]) continue;
+                for (int k=nearestStreet.Length-1;k>j;k--)
+                { streetDistances[k]=streetDistances[k-1]; nearestStreet[k]=nearestStreet[k-1]; }
+                streetDistances[j]=d; nearestStreet[j]=s; break;
+            }
+        }
+        for (int i=0;i<streetPool.Length;i++)
+        {
+            int index=nearestStreet[i];
+            var light=streetPool[i]; light.enabled=index>=0;
+            if (index<0) continue;
+            light.transform.position=streetPositions[index];
+            light.transform.rotation=Quaternion.LookRotation(streetDirections[index],Vector3.forward);
+        }
+    }
+
     void Update()
     {
         if (!pineMesh) return;
@@ -444,6 +532,13 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
         if (rockMesh)
             foreach (var batch in rockBatches) Graphics.DrawMeshInstanced(rockMesh,0,rock,batch);
+        if (streetMesh && streetBars.Count>0)
+        {
+            Graphics.DrawMeshInstanced(streetMesh,0,streetMetal,streetBars);
+            Graphics.DrawMeshInstanced(streetMesh,0,streetHousing,streetCases);
+            Graphics.DrawMeshInstanced(streetMesh,0,streetGlow,streetFaces);
+            UpdateStreetlights();
+        }
     }
     void MakeRoad()
     {
@@ -620,6 +715,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     void MakeCar()
     {
         var car = new GameObject("Player");
+        playerCar = car.transform;
         car.transform.position = route[0] + Vector3.right * 1.8f + Vector3.up * .25f;
         Vector3 heading = route[1] - route[0]; heading.y = 0;
         car.transform.rotation = Quaternion.LookRotation(heading, Vector3.up);
@@ -652,6 +748,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (cam) { cam.clearFlags = CameraClearFlags.Skybox; cam.backgroundColor = new Color(.035f,.045f,.08f); }
     }
 }
+
 
 
 

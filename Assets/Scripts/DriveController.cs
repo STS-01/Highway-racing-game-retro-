@@ -4,12 +4,13 @@ using UnityEngine;
 public sealed class DriveController : MonoBehaviour
 {
     public float maxSpeed = 130f / 3.6f;
-    public float acceleration = 7.5f, brakeStrength = 5.5f;
-    public float frontTorqueShare = .45f, handbrakeDeceleration = 1.8f;
-    public float steeringResponse = 22f;
+    public float acceleration = 10.5f, brakeStrength = 5.5f;
+    public float frontTorqueShare = .45f, handbrakeDeceleration = .8f;
+    public float steeringResponse = 6.5f;
     public float driftAssist = 1f;
     public float frontTireGrip = 4.1f, rearTireGrip = 4.6f;
-    [Range(.15f,1f)] public float lockedRearGrip = .32f;
+    [Range(.15f,1f)] public float lockedRearGrip = .55f;
+    public bool BrakeLightsOn => (pedal > .05f && reverseTime < .65f) || handbrake > .10f;
     public float Handbrake => handbrake;
     public Transform bodyVisual;
     public Camera followCamera;
@@ -87,9 +88,11 @@ public sealed class DriveController : MonoBehaviour
 
     void Simulate(float dt, float throttle, float brake, float steer, bool drift)
     {
-        handbrake = Mathf.MoveTowards(handbrake, drift ? 1 : 0, dt * (drift ? 9 : 2.5f));
+        handbrake = Mathf.MoveTowards(handbrake, drift ? 1 : 0, dt * (drift ? 5 : 4.5f));
         pedal = Mathf.MoveTowards(pedal, brake, dt * (brake > pedal ? 3 : 6));
-        steering = Mathf.MoveTowards(steering, steer, steeringResponse * dt);
+        float steerRate = steeringResponse * (Mathf.Abs(steer) < .01f ? 1.25f :
+            Mathf.Sign(steer) != Mathf.Sign(steering) && Mathf.Abs(steering) > .1f ? 1.45f : 1);
+        steering = Mathf.MoveTowards(steering, steer, steerRate * dt);
         Vector3 forward = transform.forward, right = transform.right;
         float longitudinal = Vector3.Dot(velocity, forward);
         float previousLongitudinal = longitudinal;
@@ -105,7 +108,8 @@ public sealed class DriveController : MonoBehaviour
         if (throttle > 0)
         {
             reverseTime = 0;
-            float torque = .82f + .22f * Mathf.Sin(Mathf.Clamp01((rpm - 900) / 5600) * Mathf.PI);
+            // Strong low-RPM torque, tapering smoothly toward the top of the rev range.
+            float torque = Mathf.Lerp(1.28f,.88f,Mathf.SmoothStep(0,1,Mathf.InverseLerp(1400,6200,rpm)));
             longitudinal = longitudinal < -.1f
                 ? Mathf.MoveTowards(longitudinal, 0, brakeStrength * dt)
                 : longitudinal + acceleration * dt * DriveScale[gear - 1] * torque * (shiftTime > 0 ? .2f : 1);
@@ -143,7 +147,7 @@ public sealed class DriveController : MonoBehaviour
             float speed = velocity.magnitude;
             float dynamic = Mathf.SmoothStep(0,1,Mathf.InverseLerp(3,8,speed))
                 * Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,3,f));
-            float steerAngle = steering * Mathf.Lerp(.90f,.40f,Mathf.InverseLerp(5,33,speed));
+            float steerAngle = steering * Mathf.Lerp(.82f,.33f,Mathf.InverseLerp(5,33,speed));
             float frontShare = brake > 0 ? .62f : Mathf.Lerp(Mathf.Clamp01(frontTorqueShare),1,handbrake);
             Vector3 force = Vector3.zero;
             float moment = 0;
@@ -167,7 +171,8 @@ public sealed class DriveController : MonoBehaviour
                 if (!front && Mathf.Abs(f) > .3f)
                     driveForce -= Mathf.Sign(f) * handbrakeDeceleration * handbrake * .5f;
                 // A tire has a finite combined braking, acceleration and cornering budget.
-                driveForce = Mathf.Clamp(driveForce,-grip,grip);
+                float reserve = front ? Mathf.Lerp(.98f,.66f,Mathf.Clamp01(Mathf.Abs(steerAngle)/.45f)) : .98f;
+                driveForce = Mathf.Clamp(driveForce,-grip*reserve,grip*reserve);
                 float sideLimit = Mathf.Sqrt(Mathf.Max(0,grip*grip-driveForce*driveForce));
                 float slip = Mathf.Atan2(tireSide,Mathf.Max(Mathf.Abs(tireForward),3));
                 float sideForce = sideLimit > .001f
@@ -340,6 +345,7 @@ public sealed class DriveController : MonoBehaviour
         }
     }
 }
+
 
 
 
