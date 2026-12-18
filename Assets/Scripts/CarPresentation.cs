@@ -229,11 +229,11 @@ public sealed class CarPresentation : MonoBehaviour
             (drive.BrakeLightsOn ? 3.5f : lightsOn ? .32f : .035f));
         lens.SetColor("_EmissionColor",lightsOn ? new Color(1,.78f,.42f)*2 : Color.black);
         lens.color=lightsOn ? new Color(1,.88f,.60f) : new Color(.18f,.18f,.16f);
-        lampAngle=Mathf.MoveTowards(lampAngle,lightsOn ? -20 : 0,Time.deltaTime*120);
+        lampAngle=Mathf.MoveTowards(lampAngle,lightsOn ? -28 : 0,Time.deltaTime*120);
         for (int i=0;i<2;i++)
         {
             pods[i].localRotation=Quaternion.Euler(lampAngle,0,0);
-            lamps[i].transform.localRotation=Quaternion.Euler(16-lampAngle,0,0);
+            lamps[i].transform.localRotation=Quaternion.Euler(23-lampAngle,0,0);
             lamps[i].enabled=lightsOn;
         }
         float forward=Vector3.Dot(drive.WorldVelocity,transform.forward);
@@ -370,6 +370,7 @@ public sealed class CarPresentation : MonoBehaviour
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
     }
 }
+
 
 
 

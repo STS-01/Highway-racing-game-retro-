@@ -26,6 +26,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     readonly int[] nearestStreet = new int[8];
     readonly float[] streetDistances = new float[8];
     float nextStreetUpdate;
+    Vector3 startForward, startSide, finishForward, finishSide;
+    float finishGrade;
     const float Bucket = 32;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -64,6 +66,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         MakeTerrain();
         MakeForest();
         MakeRoad();
+        MakeStageAreas();
         var details = gameObject.AddComponent<CourseDetails>();
         details.Build(route);
         MakeCar();
@@ -112,6 +115,13 @@ public sealed class PrototypeWorld : MonoBehaviour
             else AppendStraight(length,heading,segment++,ref pos,ref distance);
             if (row < 4) AppendTurn(radii[cluster,row],heading,sign,ref pos,ref distance);
         }
+        startForward = FlatDirection(route[1]-route[0]);
+        startSide = Vector3.Cross(Vector3.up,startForward);
+        int last = route.Count-1;
+        Vector3 endStep = route[last]-route[last-1];
+        finishForward = FlatDirection(endStep);
+        finishSide = Vector3.Cross(Vector3.up,finishForward);
+        finishGrade = endStep.y / Mathf.Max(.01f,Vector3.ProjectOnPlane(endStep,Vector3.up).magnitude);
         routeBounds = new Bounds(route[0],Vector3.zero);
         foreach (Vector3 p in route) routeBounds.Encapsulate(p);
     }
@@ -159,7 +169,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     void AppendRoute(ref Vector3 pos, ref float distance, float angle, float step)
     {
         float s = distance + step*.5f;
-        float grade = .032f*Mathf.Cos(s/950) + .035f*Mathf.Cos(s/340) + .022f*Mathf.Cos(s/130);
+        float naturalGrade = .032f*Mathf.Cos(s/950) + .035f*Mathf.Cos(s/340) + .022f*Mathf.Cos(s/130);
+        float grade = Mathf.Lerp(.095f,naturalGrade,SmoothRange(100,220,s));
         pos += new Vector3(Mathf.Sin(angle),grade,Mathf.Cos(angle)).normalized * step;
         route.Add(pos); distance += step;
     }
@@ -224,6 +235,44 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
         return sum / total;
     }
+    static Vector3 FlatDirection(Vector3 direction)
+    {
+        direction.y = 0;
+        return direction.normalized;
+    }
+
+    static float RectDistance(float x, float z, float x0, float x1, float z0, float z1)
+    {
+        float dx = Mathf.Max(0,Mathf.Max(x0-x,x-x1)), dz = Mathf.Max(0,Mathf.Max(z0-z,z-z1));
+        return Mathf.Sqrt(dx*dx+dz*dz);
+    }
+
+    static float StartElevation(float z)
+    {
+        if (z >= 0) return .095f*z;
+        float d = Mathf.Min(-z,38);
+        return -.095f*(d-d*d/76);
+    }
+
+    float FinishElevation(float z)
+    {
+        if (z <= 0) return finishGrade*z;
+        float d = Mathf.Min(z,8);
+        return finishGrade*(d-d*d/16);
+    }
+
+    bool InStageArea(float x, float z)
+    {
+        Vector3 p = new Vector3(x,0,z);
+        Vector3 a = p - new Vector3(route[0].x,0,route[0].z);
+        if (a.sqrMagnitude < 120*120 &&
+            RectDistance(Vector3.Dot(a,startSide),Vector3.Dot(a,startForward),-6,38,-68,0) < 8) return true;
+        Vector3 end = route[route.Count-1];
+        Vector3 b = p - new Vector3(end.x,0,end.z);
+        return b.sqrMagnitude < 100*100 &&
+            RectDistance(Vector3.Dot(b,finishSide),Vector3.Dot(b,finishForward),-21,21,0,45) < 8;
+    }
+
     float Ground(float x, float z)
     {
         float hills = Noise(x*.0028f,z*.0028f,4);
@@ -231,9 +280,30 @@ public sealed class PrototypeWorld : MonoBehaviour
         float ridge = 1 - Mathf.Abs(Noise(x*.0018f+83,z*.0018f+29,4));
         float natural = 24 + 75*hills + 42*Mathf.Max(0,ridge*ridge-.45f) + 18*Mathf.Abs(detail);
         Vector2 info = RoadInfo(x, z);
-        if (info.x > 130) return natural;
-        float bank = 13*SmoothRange(5,25,info.x) + 5*detail*SmoothRange(7,24,info.x);
-        return Mathf.Lerp(info.y-.65f+bank, natural, SmoothRange(32,85,info.x));
+        float ground = natural;
+        if (info.x <= 130)
+        {
+            float bank = 13*SmoothRange(5,25,info.x) + 5*detail*SmoothRange(7,24,info.x);
+            ground = Mathf.Lerp(info.y-.65f+bank,natural,SmoothRange(32,85,info.x));
+        }
+        // Grade the staging pads into the surrounding mountain terrain.
+        Vector3 at = new Vector3(x,0,z);
+        Vector3 startDelta = at - new Vector3(route[0].x,0,route[0].z);
+        if (startDelta.sqrMagnitude < 110*110)
+        {
+            float u = Vector3.Dot(startDelta,startSide), v = Vector3.Dot(startDelta,startForward);
+            float blend = 1-SmoothRange(0,14,RectDistance(u,v,-13,45,-75,7));
+            ground = Mathf.Lerp(ground,route[0].y+StartElevation(v)-.22f,blend);
+        }
+        Vector3 end = route[route.Count-1];
+        Vector3 endDelta = at - new Vector3(end.x,0,end.z);
+        if (endDelta.sqrMagnitude < 90*90)
+        {
+            float u = Vector3.Dot(endDelta,finishSide), v = Vector3.Dot(endDelta,finishForward);
+            float blend = 1-SmoothRange(0,14,RectDistance(u,v,-28,28,-7,51));
+            ground = Mathf.Lerp(ground,end.y+FinishElevation(v)-.22f,blend);
+        }
+        return ground;
     }
     GameObject MeshObject(string name, Mesh mesh, Material material, bool collision = false)
     {
@@ -382,7 +452,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             float x = Mathf.Lerp(routeBounds.min.x-220,routeBounds.max.x+220,(float)random.NextDouble());
             float z = Mathf.Lerp(routeBounds.min.z-220,routeBounds.max.z+220,(float)random.NextDouble());
             var info = RoadInfo(x, z);
-            if (info.x < 14 || !NearRoute(x,z,210)) continue;
+            if (info.x < 14 || InStageArea(x,z) || !NearRoute(x,z,210)) continue;
             float grove = Mathf.PerlinNoise(x*.018f+12,z*.018f+5);
             if (random.NextDouble() > Mathf.Lerp(.18f,1,Mathf.SmoothStep(0,1,grove))) continue;
             float scale = .65f + (float)random.NextDouble() * 1.05f;
@@ -432,7 +502,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             float x = Mathf.Lerp(routeBounds.min.x-180,routeBounds.max.x+180,(float)random.NextDouble());
             float z = Mathf.Lerp(routeBounds.min.z-180,routeBounds.max.z+180,(float)random.NextDouble());
-            if (!NearRoute(x,z,170) || RoadInfo(x,z).x < 17) continue;
+            if (!NearRoute(x,z,170) || InStageArea(x,z) || RoadInfo(x,z).x < 17) continue;
             var key = new Vector2Int(Mathf.FloorToInt(x/128),Mathf.FloorToInt(z/128));
             if (!groups.TryGetValue(key,out var group)) groups[key] = group = new List<Matrix4x4>();
             float size = .4f + (float)random.NextDouble()*2.3f;
@@ -540,6 +610,116 @@ public sealed class PrototypeWorld : MonoBehaviour
             UpdateStreetlights();
         }
     }
+    Transform StageRoot(string name, Vector3 origin, Vector3 forward)
+    {
+        var root = new GameObject(name).transform;
+        root.SetParent(transform,false);
+        root.SetPositionAndRotation(origin,Quaternion.LookRotation(forward,Vector3.up));
+        return root;
+    }
+
+    void StagePavement(Transform root, string name, float x0, float x1, float z0, float z1,
+        System.Func<float,float> height, Material material, bool solid)
+    {
+        var vertices = new List<Vector3>(); var uv = new List<Vector2>(); var triangles = new List<int>();
+        int steps = Mathf.Max(1,Mathf.CeilToInt((z1-z0)/2));
+        for (int i=0;i<=steps;i++)
+        {
+            float z = Mathf.Lerp(z0,z1,(float)i/steps), y = height(z);
+            vertices.Add(new Vector3(x0,y,z)); vertices.Add(new Vector3(x1,y,z));
+            uv.Add(new Vector2(x0,z)/4); uv.Add(new Vector2(x1,z)/4);
+            if (i>0)
+            {
+                int a=(i-1)*2;
+                triangles.AddRange(new[] {a,a+2,a+1,a+1,a+2,a+3});
+            }
+        }
+        var mesh = new Mesh { name=name };
+        mesh.SetVertices(vertices); mesh.SetUVs(0,uv); mesh.SetTriangles(triangles,0);
+        mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        var go = new GameObject(name); go.transform.SetParent(root,false);
+        go.AddComponent<MeshFilter>().sharedMesh=mesh; go.AddComponent<MeshRenderer>().sharedMaterial=material;
+        if (solid) go.AddComponent<MeshCollider>().sharedMesh=mesh;
+    }
+
+    void StageBox(Transform root, string name, Vector3 p, Vector3 size, Material material, bool solid=false)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name=name; go.transform.SetParent(root,false); go.transform.localPosition=p; go.transform.localScale=size;
+        go.GetComponent<MeshRenderer>().sharedMaterial=material;
+        if (!solid)
+        {
+            var col=go.GetComponent<Collider>(); col.enabled=false; Destroy(col);
+        }
+    }
+
+    void LotLamp(Transform root, Vector3 foot, Material metal, Material glow)
+    {
+        StageBox(root,"Lot light base",foot+Vector3.up*.15f,new Vector3(.48f,.30f,.48f),metal);
+        StageBox(root,"Lot light pole",foot+Vector3.up*3.1f,new Vector3(.16f,6.2f,.16f),metal);
+        StageBox(root,"Lot light head",foot+Vector3.up*6.2f,new Vector3(.85f,.18f,.48f),metal);
+        StageBox(root,"Lot light lens",foot+Vector3.up*6.1f,new Vector3(.72f,.035f,.38f),glow);
+        var go=new GameObject("Parking light"); go.transform.SetParent(root,false);
+        go.transform.localPosition=foot+Vector3.up*6.05f;
+        go.transform.localRotation=Quaternion.Euler(90,0,0);
+        var light=go.AddComponent<Light>(); light.type=LightType.Spot;
+        light.color=new Color(1,.78f,.51f); light.range=22; light.spotAngle=105;
+        light.innerSpotAngle=65; light.intensity=70; light.shadows=LightShadows.None;
+    }
+
+    void MakeStageAreas()
+    {
+        var start=StageRoot("Start service area",route[0],startForward);
+        var finish=StageRoot("Finish parking",route[route.Count-1],finishForward);
+        StagePavement(start,"Uphill start approach",-4,4,-38,0,z=>StartElevation(z)+.08f,asphalt,true);
+        StagePavement(start,"Store parking",-4,36,-64,-38,z=>StartElevation(z)+.08f,asphalt,true);
+        StagePavement(finish,"Finish approach",-4,4,0,10,z=>FinishElevation(z)+.08f,asphalt,true);
+        StagePavement(finish,"Finish parking surface",-19,19,10,44,z=>FinishElevation(z)+.08f,asphalt,true);
+        foreach (float side in new[] {-1f,1f})
+            StagePavement(start,"Approach edge",side<0 ? -3.84f : 3.72f,side<0 ? -3.72f : 3.84f,
+                -38,0,z=>StartElevation(z)+.107f,white,false);
+        for (int i=0;i<6;i++)
+        {
+            float x=5+i*2.7f;
+            StageBox(start,"Parking stripe",new Vector3(x,StartElevation(-58)+.10f,-58),new Vector3(.10f,.025f,5.6f),white);
+            StageBox(start,"Parking stripe",new Vector3(x,StartElevation(-45)+.10f,-45),new Vector3(.10f,.025f,5.6f),white);
+        }
+        for (int i=0;i<=11;i++)
+        {
+            float z=13+i*2.65f, y=FinishElevation(z)+.10f;
+            foreach (float side in new[] {-1f,1f})
+                StageBox(finish,"Parking stripe",new Vector3(side*14,y,z),new Vector3(8,.025f,.10f),white);
+        }
+        var trim=Surface(new Color(.12f,.30f,.29f),.35f);
+        var wall=Surface(new Color(.58f,.53f,.43f));
+        var metal=Surface(new Color(.20f,.23f,.25f),.5f);
+        var glow=Surface(new Color(.95f,.76f,.48f),.4f);
+        glow.EnableKeyword("_EMISSION"); glow.SetColor("_EmissionColor",new Color(1,.73f,.39f)*2);
+        var window=Surface(new Color(.13f,.23f,.24f),.8f);
+        window.EnableKeyword("_EMISSION"); window.SetColor("_EmissionColor",new Color(.22f,.18f,.11f));
+        float floor=StartElevation(-54)+.08f;
+        StageBox(start,"Convenience store",new Vector3(27,floor+2.1f,-55),new Vector3(13,4.2f,10),wall,true);
+        StageBox(start,"Store roof",new Vector3(27,floor+4.3f,-55),new Vector3(14,.30f,11),metal);
+        StageBox(start,"Store fascia",new Vector3(27,floor+3.55f,-49.91f),new Vector3(13,.85f,.22f),trim);
+        StageBox(start,"Store canopy",new Vector3(27,floor+3.12f,-49.15f),new Vector3(13, .18f,1.8f),trim);
+        for (int i=0;i<4;i++)
+            StageBox(start,"Store window",new Vector3(22+i*2.65f,floor+1.65f,-49.96f),
+                new Vector3(2.30f,2.30f,.08f),window);
+        StageBox(start,"Store entrance",new Vector3(27.3f,floor+1.25f,-49.88f),new Vector3(1.35f,2.5f,.12f),metal);
+        StageBox(start,"Door glass",new Vector3(27.3f,floor+1.6f,-49.80f),new Vector3(1.12f,1.65f,.08f),window);
+        StageBox(start,"Canopy light",new Vector3(27,floor+3.01f,-49.15f),new Vector3(9,.035f,.22f),glow);
+        var sign=new GameObject("TOUGE MART sign"); sign.transform.SetParent(start,false);
+        sign.transform.localPosition=new Vector3(27,floor+3.58f,-49.76f);
+        sign.transform.localRotation=Quaternion.Euler(0,180,0);
+        var letters=sign.AddComponent<TextMesh>(); letters.text="TOUGE MART"; letters.fontSize=48;
+        letters.characterSize=.23f; letters.anchor=TextAnchor.MiddleCenter; letters.alignment=TextAlignment.Center;
+        letters.color=Color.white;
+        LotLamp(start,new Vector3(-2,StartElevation(-61)+.08f,-61),metal,glow);
+        LotLamp(start,new Vector3(34,StartElevation(-40)+.08f,-40),metal,glow);
+        LotLamp(finish,new Vector3(-18,FinishElevation(40)+.08f,40),metal,glow);
+        LotLamp(finish,new Vector3(18,FinishElevation(40)+.08f,40),metal,glow);
+    }
+
     void MakeRoad()
     {
         Ribbon("Asphalt", -4, 4, .08f, asphalt, true, false);
@@ -716,9 +896,9 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         var car = new GameObject("Player");
         playerCar = car.transform;
-        car.transform.position = route[0] + Vector3.right * 1.8f + Vector3.up * .25f;
-        Vector3 heading = route[1] - route[0]; heading.y = 0;
-        car.transform.rotation = Quaternion.LookRotation(heading, Vector3.up);
+        car.transform.position = route[0] + startSide*1.8f - startForward*9
+            + Vector3.up*(StartElevation(-9)+.25f);
+        car.transform.rotation = Quaternion.LookRotation(startForward,Vector3.up);
         var cc = car.AddComponent<CharacterController>();
         cc.height = 1.35f; cc.radius = .65f; cc.center = Vector3.up * .68f;
         cc.stepOffset = .2f; cc.slopeLimit = 55;
@@ -748,6 +928,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (cam) { cam.clearFlags = CameraClearFlags.Skybox; cam.backgroundColor = new Color(.035f,.045f,.08f); }
     }
 }
+
 
 
 

@@ -4,12 +4,12 @@ using UnityEngine;
 public sealed class DriveController : MonoBehaviour
 {
     public float maxSpeed = 130f / 3.6f;
-    public float acceleration = 10.5f, brakeStrength = 5.5f;
-    public float frontTorqueShare = .45f, handbrakeDeceleration = .8f;
+    public float acceleration = 5.2f, brakeStrength = 5.5f;
+    public float frontTorqueShare = .45f, handbrakeDeceleration = .15f;
     public float steeringResponse = 6.5f;
     public float driftAssist = 1f;
     public float frontTireGrip = 4.1f, rearTireGrip = 4.6f;
-    [Range(.15f,1f)] public float lockedRearGrip = .55f;
+    [Range(.15f,1f)] public float lockedRearGrip = .22f;
     public bool BrakeLightsOn => (pedal > .05f && reverseTime < .65f) || handbrake > .10f;
     public float Handbrake => handbrake;
     public Transform bodyVisual;
@@ -109,7 +109,7 @@ public sealed class DriveController : MonoBehaviour
         {
             reverseTime = 0;
             // Strong low-RPM torque, tapering smoothly toward the top of the rev range.
-            float torque = Mathf.Lerp(1.28f,.88f,Mathf.SmoothStep(0,1,Mathf.InverseLerp(1400,6200,rpm)));
+            float torque = Mathf.Lerp(1.08f,.88f,Mathf.SmoothStep(0,1,Mathf.InverseLerp(1400,6200,rpm)));
             longitudinal = longitudinal < -.1f
                 ? Mathf.MoveTowards(longitudinal, 0, brakeStrength * dt)
                 : longitudinal + acceleration * dt * DriveScale[gear - 1] * torque * (shiftTime > 0 ? .2f : 1);
@@ -182,17 +182,37 @@ public sealed class DriveController : MonoBehaviour
                 force += right*localX + forward*localZ;
                 moment += z*localX - x*localZ;
             }
-            float slowYaw = f / 2.20f * Mathf.Tan(steerAngle);
+            float slowYaw = f / 2.20f * Mathf.Tan(steerAngle) * (1 + .55f*handbrake);
             float bodyHeading = transform.eulerAngles.y;
             float travelHeading = speed > .1f ? Mathf.Atan2(velocity.x,velocity.z)*Mathf.Rad2Deg : bodyHeading;
             float slipAngle = Mathf.DeltaAngle(bodyHeading,travelHeading)*Mathf.Deg2Rad;
             float recovery = Mathf.Clamp01((Mathf.Abs(slipAngle)-.12f)*2.8f);
             float assist = Mathf.Clamp(slipAngle*3.2f,-2.5f,2.5f) * recovery * driftAssist;
-            float yawAccel = moment / 1.50f - yawRate*.55f + assist;
+            // Rear lock helps rotate the chassis into the steered corner.
+            // Reduce the normal stability correction while the lever is held.
+            float handbrakeYaw = steering * handbrake * Mathf.Clamp01(speed/8) * 1.5f;
+            float yawAccel = moment / 1.50f - yawRate*.55f
+                + assist*(1-.25f*handbrake) + handbrakeYaw;
             yawRate = Mathf.Clamp(yawRate + (dynamic*yawAccel + (1-dynamic)*(slowYaw-yawRate)*10)*sub,-2.4f,2.4f);
             float lowSpeedDrive = requestedDrive;
             if (Mathf.Abs(f) > .3f) lowSpeedDrive -= Mathf.Sign(f)*handbrakeDeceleration*handbrake;
+            // Arcade handbrake: retain speed through the rotation. The service
+            // brake still applies its full deceleration when S is pressed.
+            if (handbrake > 0 && brake < .01f && speed > .3f)
+            {
+                Vector3 travel = velocity / speed;
+                float scrub = Vector3.Dot(force,travel);
+                if (scrub < 0) force -= travel * scrub * handbrake * .9f;
+            }
             velocity += (force*dynamic + forward*lowSpeedDrive*(1-dynamic) + forward*grade)*sub;
+            // Guide the direction of travel into the corner without removing speed.
+            if (handbrake > 0 && brake < .01f && speed > 3 && Vector3.Dot(velocity,forward) > 0 && Mathf.Abs(steering) > .05f)
+            {
+                float travel = Mathf.Atan2(velocity.x,velocity.z)*Mathf.Rad2Deg;
+                float guide = (8 + 4*Mathf.Abs(steering))*handbrake/speed*sub*Mathf.Rad2Deg;
+                float guided = Mathf.MoveTowardsAngle(travel,transform.eulerAngles.y,guide);
+                velocity = Quaternion.Euler(0,guided,0)*Vector3.forward*velocity.magnitude;
+            }
             float turn = yawRate*sub;
             velocity = Quaternion.AngleAxis(turn*(1-dynamic)*Mathf.Rad2Deg,Vector3.up)*velocity;
             transform.Rotate(0,turn*Mathf.Rad2Deg,0,Space.World);
@@ -345,6 +365,7 @@ public sealed class DriveController : MonoBehaviour
         }
     }
 }
+
 
 
 
