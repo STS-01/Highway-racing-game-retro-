@@ -7,7 +7,29 @@ public sealed class PrototypeWorld : MonoBehaviour
     readonly Dictionary<Vector2Int, List<int>> buckets = new Dictionary<Vector2Int, List<int>>();
     Material asphalt, soil, white, yellow, rail, pine;
     Mesh pineMesh;
-    readonly List<Matrix4x4[]> forestBatches = new List<Matrix4x4[]>();
+    sealed class ForestBatch
+    {
+        public Matrix4x4[] matrices;
+        public int shade;
+    }
+    readonly List<ForestBatch> forestBatches = new List<ForestBatch>();
+    readonly List<Matrix4x4[]> rockBatches = new List<Matrix4x4[]>();
+    Material[] pineShades;
+    Material rock;
+    Mesh rockMesh;
+    float lastWetness = -1;
+    MeshRenderer puddles;
+
+    public void SetWetness(float wet)
+    {
+        if (!asphalt || Mathf.Abs(wet - lastWetness) < .002f) return;
+        lastWetness = wet;
+        asphalt.color = Color.Lerp(Color.white,new Color(.68f,.73f,.80f),wet);
+        float smooth = Mathf.Lerp(.30f,.88f,wet);
+        asphalt.SetFloat("_Smoothness",smooth);
+        asphalt.SetFloat("_Glossiness",smooth);
+        if (puddles) puddles.enabled = wet > .08f;
+    }
     const float Bucket = 32;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -39,11 +61,14 @@ public sealed class PrototypeWorld : MonoBehaviour
         rail = Surface(new Color(.37f, .41f, .44f), .65f);
         pine = Surface(new Color(.085f, .20f, .11f));
         pine.enableInstancing = true;
+        pineShades = new[] { pine, Surface(new Color(.12f,.24f,.13f)), Surface(new Color(.065f,.15f,.12f)) };
+        foreach (var shade in pineShades) shade.enableInstancing = true;
         MakeRoute();
         IndexRoute();
         MakeTerrain();
         MakeForest();
         MakeRoad();
+        MakePuddles();
         var details = gameObject.AddComponent<CourseDetails>();
         details.Build(route);
         MakeCar();
@@ -205,6 +230,14 @@ public sealed class PrototypeWorld : MonoBehaviour
         const int size = 64, n = 16;
         var green = Surface(new Color(.16f,.23f,.13f));
         green.SetTexture("_BaseMap", GroundTexture());
+        green.SetTexture("_MainTex", GroundTexture());
+        var moss = Surface(new Color(.19f,.255f,.145f));
+        var stone = Surface(new Color(.26f,.255f,.23f));
+        foreach (var surface in new[] { moss, stone })
+        {
+            surface.SetTexture("_BaseMap", GroundTexture());
+            surface.SetTexture("_MainTex", GroundTexture());
+        }
         const float reach = 440;
         int minX = Mathf.FloorToInt((routeBounds.min.x-reach)/size);
         int maxX = Mathf.CeilToInt((routeBounds.max.x+reach)/size);
@@ -241,7 +274,11 @@ public sealed class PrototypeWorld : MonoBehaviour
             }
             var mesh = new Mesh { vertices = verts, uv = uv, triangles = tris.ToArray(), normals = normals };
             mesh.RecalculateBounds();
-            MeshObject("Mountain terrain", mesh, green, RoadInfo(ox+32,oz+32).x < 115);
+            float steepness = 0;
+            foreach (var normal in normals) steepness += 1 - normal.y;
+            steepness /= normals.Length;
+            Material surface = steepness > .14f ? stone : steepness > .055f ? moss : green;
+            MeshObject("Mountain terrain", mesh, surface, RoadInfo(ox+32,oz+32).x < 115);
         }
     }
     float MeshGroundHeight(float x, float z)
@@ -273,20 +310,32 @@ public sealed class PrototypeWorld : MonoBehaviour
     }
     void MakeForest()
     {
-        // Procedural pine canopy, shared by all instances.
+        // Irregular branch tips and a second ring give each canopy depth.
         var vertices = new List<Vector3>(); var triangles = new List<int>();
+        const int sides = 9;
         for (int tier = 0; tier < 3; tier++)
         {
             int start = vertices.Count;
-            float y = 1.5f + tier * 1.5f, radius = 1.65f - tier * .32f;
-            for (int j = 0; j < 7; j++)
+            float y = 1.4f + tier * 1.55f, radius = 1.85f - tier * .34f;
+            for (int j = 0; j < sides; j++)
             {
-                float a = j * Mathf.PI * 2 / 7;
-                vertices.Add(new Vector3(Mathf.Cos(a) * radius, y, Mathf.Sin(a) * radius));
+                float angle = (j + tier*.37f) * Mathf.PI * 2 / sides;
+                float r = radius * (j % 2 == 0 ? 1 : .75f);
+                vertices.Add(new Vector3(Mathf.Cos(angle)*r,y+(j%2)*.32f,Mathf.Sin(angle)*r));
             }
-            vertices.Add(new Vector3(0, y + 3.1f, 0));
-            for (int j = 0; j < 7; j++)
-                triangles.AddRange(new[] { start + j, start + 7, start + (j + 1) % 7 });
+            for (int j = 0; j < sides; j++)
+            {
+                float angle = (j + tier*.37f) * Mathf.PI * 2 / sides;
+                vertices.Add(new Vector3(Mathf.Cos(angle)*radius*.48f,y+1.25f,Mathf.Sin(angle)*radius*.48f));
+            }
+            vertices.Add(new Vector3(.07f,y+3.0f,0));
+            for (int j = 0; j < sides; j++)
+            {
+                int next = (j+1)%sides;
+                triangles.AddRange(new[] { start+j,start+sides+j,start+next,
+                    start+next,start+sides+j,start+sides+next,
+                    start+sides+j,start+2*sides,start+sides+next });
+            }
         }
         var mesh = new Mesh { name = "Pine canopy" };
         var canopyTriangles = triangles.ToArray(); triangles.Clear();
@@ -308,32 +357,84 @@ public sealed class PrototypeWorld : MonoBehaviour
         trunk = Surface(new Color(.22f, .13f, .075f)); trunk.enableInstancing = true;
         pineMesh = mesh;
         var random = new System.Random(941);
-        var groups = new Dictionary<Vector2Int,List<Matrix4x4>>();
-        for (int i = 0; i < 36000; i++)
+        var groups = new Dictionary<Vector3Int,List<Matrix4x4>>();
+        for (int i = 0; i < 52000; i++)
         {
             float x = Mathf.Lerp(routeBounds.min.x-220,routeBounds.max.x+220,(float)random.NextDouble());
             float z = Mathf.Lerp(routeBounds.min.z-220,routeBounds.max.z+220,(float)random.NextDouble());
             var info = RoadInfo(x, z);
-            if (info.x < 12 || !NearRoute(x,z,210)) continue;
-            float scale = .65f + (float)random.NextDouble() * .9f;
-            var key = new Vector2Int(Mathf.FloorToInt(x/128),Mathf.FloorToInt(z/128));
+            if (info.x < 14 || !NearRoute(x,z,210)) continue;
+            float grove = Mathf.PerlinNoise(x*.018f+12,z*.018f+5);
+            if (random.NextDouble() > Mathf.Lerp(.18f,1,Mathf.SmoothStep(0,1,grove))) continue;
+            float scale = .65f + (float)random.NextDouble() * 1.05f;
+            int shade = random.Next(3);
+            var key = new Vector3Int(Mathf.FloorToInt(x/128),Mathf.FloorToInt(z/128),shade);
             if (!groups.TryGetValue(key,out var batch)) groups[key] = batch = new List<Matrix4x4>();
             batch.Add(Matrix4x4.TRS(new Vector3(x, MeshGroundHeight(x,z) - .35f, z),
-                Quaternion.Euler(0, (float)random.NextDouble() * 360, 0), Vector3.one * scale));
+                Quaternion.Euler(0, (float)random.NextDouble() * 360, 0),
+                new Vector3(scale*(.8f+(float)random.NextDouble()*.35f),scale,scale)));
+        }
+        foreach (var entry in groups)
+            for (int start = 0; start < entry.Value.Count; start += 1023)
+                forestBatches.Add(new ForestBatch {
+                    shade = entry.Key.z,
+                    matrices = entry.Value.GetRange(start,Mathf.Min(1023,entry.Value.Count-start)).ToArray()
+                });
+        MakeRocks(random);
+    }
+    Material trunk;
+    void MakeRocks(System.Random random)
+    {
+        var vertices = new List<Vector3>();
+        var triangles = new List<int>();
+        const int sides = 7;
+        for (int ring = 0; ring < 3; ring++)
+        for (int j = 0; j < sides; j++)
+        {
+            float a = (j+ring*.22f)*Mathf.PI*2/sides;
+            float r = (ring == 1 ? 1 : ring == 0 ? .84f : .45f)
+                * (.8f+(float)random.NextDouble()*.35f);
+            vertices.Add(new Vector3(Mathf.Cos(a)*r,ring*.48f,Mathf.Sin(a)*r));
+        }
+        for (int ring = 0; ring < 2; ring++)
+        for (int j = 0; j < sides; j++)
+        {
+            int a = ring*sides+j, b = ring*sides+(j+1)%sides;
+            triangles.AddRange(new[] {a,a+sides,b,b,a+sides,b+sides});
+        }
+        for (int j = 1; j < sides-1; j++)
+            triangles.AddRange(new[] {2*sides,2*sides+j+1,2*sides+j});
+        rockMesh = new Mesh { name = "Mountain outcrop" };
+        rockMesh.SetVertices(vertices); rockMesh.SetTriangles(triangles,0);
+        rockMesh.RecalculateNormals(); rockMesh.RecalculateBounds();
+        rock = Surface(new Color(.25f,.24f,.22f),.18f); rock.enableInstancing = true;
+        var groups = new Dictionary<Vector2Int,List<Matrix4x4>>();
+        for (int i = 0; i < 6000; i++)
+        {
+            float x = Mathf.Lerp(routeBounds.min.x-180,routeBounds.max.x+180,(float)random.NextDouble());
+            float z = Mathf.Lerp(routeBounds.min.z-180,routeBounds.max.z+180,(float)random.NextDouble());
+            if (!NearRoute(x,z,170) || RoadInfo(x,z).x < 17) continue;
+            var key = new Vector2Int(Mathf.FloorToInt(x/128),Mathf.FloorToInt(z/128));
+            if (!groups.TryGetValue(key,out var group)) groups[key] = group = new List<Matrix4x4>();
+            float size = .4f + (float)random.NextDouble()*2.3f;
+            group.Add(Matrix4x4.TRS(new Vector3(x,MeshGroundHeight(x,z)-size*.32f,z),
+                Quaternion.Euler(0,(float)random.NextDouble()*360,0),
+                new Vector3(size,size*(.5f+(float)random.NextDouble()),size)));
         }
         foreach (var group in groups.Values)
             for (int start = 0; start < group.Count; start += 1023)
-                forestBatches.Add(group.GetRange(start,Mathf.Min(1023,group.Count-start)).ToArray());
+                rockBatches.Add(group.GetRange(start,Mathf.Min(1023,group.Count-start)).ToArray());
     }
-    Material trunk;
     void Update()
     {
         if (!pineMesh) return;
         foreach (var batch in forestBatches)
         {
-            Graphics.DrawMeshInstanced(pineMesh, 0, pine, batch);
-            Graphics.DrawMeshInstanced(pineMesh, 1, trunk, batch);
+            Graphics.DrawMeshInstanced(pineMesh, 0, pineShades[batch.shade], batch.matrices);
+            Graphics.DrawMeshInstanced(pineMesh, 1, trunk, batch.matrices);
         }
+        if (rockMesh)
+            foreach (var batch in rockBatches) Graphics.DrawMeshInstanced(rockMesh,0,rock,batch);
     }
     void MakeRoad()
     {
@@ -345,6 +446,36 @@ public sealed class PrototypeWorld : MonoBehaviour
         BuildShoulder(1);
         BuildGuardrail(-1);
         BuildGuardrail(1);
+    }
+
+    void MakePuddles()
+    {
+        var random = new System.Random(614);
+        var verts = new List<Vector3>();
+        var tris = new List<int>();
+        for (int i = 3; i < route.Count-3; i += random.Next(2,7))
+        {
+            Vector3 forward = (route[i+1]-route[i-1]).normalized;
+            Vector3 side = Vector3.Cross(Vector3.up,forward).normalized;
+            float offset = (random.Next(2) == 0 ? -1 : 1) * (1.1f+(float)random.NextDouble()*1.5f);
+            Vector3 center = route[i] + side*offset + Vector3.up*.095f;
+            float length = .45f+(float)random.NextDouble()*1.3f;
+            float width = .12f+(float)random.NextDouble()*.28f;
+            int start = verts.Count;
+            verts.Add(center);
+            const int edges = 9;
+            for (int j = 0; j < edges; j++)
+            {
+                float angle = j*Mathf.PI*2/edges, jitter = .78f+(float)random.NextDouble()*.22f;
+                verts.Add(center + (side*Mathf.Cos(angle)*width + forward*Mathf.Sin(angle)*length)*jitter);
+            }
+            for (int j = 0; j < edges; j++)
+                tris.AddRange(new[] {start,start+1+(j+1)%edges,start+1+j});
+        }
+        var mesh = new Mesh { name = "Rain pools", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        mesh.SetVertices(verts); mesh.SetTriangles(tris,0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        var water = Surface(new Color(.10f,.13f,.17f),.96f);
+        puddles = MeshObject("Wet road pools",mesh,water).GetComponent<MeshRenderer>();
     }
 
     void BuildShoulder(float sign)
@@ -531,19 +662,15 @@ public sealed class PrototypeWorld : MonoBehaviour
     void MakeLighting()
     {
         RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = new Color(.18f,.22f,.30f); RenderSettings.fogDensity = .0025f;
-        RenderSettings.ambientLight = new Color(.43f,.46f,.56f);
-        var sun = new GameObject("Moonlight"); var l = sun.AddComponent<Light>();
-        l.type = LightType.Directional; l.color = new Color(.65f,.73f,1); l.intensity = .8f;
-        l.shadows = LightShadows.Soft; sun.transform.rotation = Quaternion.Euler(48,-35,0);
+        RenderSettings.fogColor = new Color(.18f,.22f,.30f); RenderSettings.fogDensity = .0032f;
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(.39f,.43f,.53f);
+        var moon = new GameObject("Moonlight"); var light = moon.AddComponent<Light>();
+        light.type = LightType.Directional; light.color = new Color(.65f,.73f,1); light.intensity = .65f;
+        light.shadows = LightShadows.Soft; moon.transform.rotation = Quaternion.Euler(48,-35,0);
+        RenderSettings.sun = light;
         var cam = Camera.main;
-        if (cam) cam.backgroundColor = new Color(.035f,.045f,.08f);
-        RenderSettings.skybox = null;
-        foreach (var camera in FindObjectsByType<Camera>(FindObjectsSortMode.None))
-        {
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(.035f,.045f,.08f);
-        }
+        if (cam) { cam.clearFlags = CameraClearFlags.Skybox; cam.backgroundColor = new Color(.035f,.045f,.08f); }
     }
 }
 

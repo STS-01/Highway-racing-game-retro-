@@ -102,10 +102,10 @@ public sealed class CarPresentation : MonoBehaviour
             Box(pods[i],"Lens",new Vector3(0,.085f,.05f),new Vector3(.38f,.055f,.20f),lens);
             var go = new GameObject("Headlight"); go.transform.SetParent(pods[i],false);
             go.transform.localPosition = new Vector3(0,.12f,.18f);
-            go.transform.localRotation = Quaternion.Euler(35,0,0);
+            go.transform.localRotation = Quaternion.Euler(48,0,0);
             lamps[i] = go.AddComponent<Light>(); lamps[i].type = LightType.Spot;
-            lamps[i].color = new Color(1,.86f,.64f); lamps[i].range = 58; lamps[i].spotAngle = 40;
-            lamps[i].intensity = 4.8f; lamps[i].shadows = LightShadows.Soft;
+            lamps[i].color = new Color(1,.86f,.64f); lamps[i].range = 65; lamps[i].spotAngle = 52;
+            lamps[i].intensity = 6.5f; lamps[i].shadows = LightShadows.Soft;
         }
         Box(cockpit,"Dashboard",new Vector3(0,.91f,.48f),new Vector3(1.30f,.16f,.38f),dark);
         Box(cockpit,"Instruments",new Vector3(-.38f,1.03f,.42f),new Vector3(.52f,.18f,.12f),metal);
@@ -208,5 +208,6 @@ public sealed class CarPresentation : MonoBehaviour
         foreach (var t in marks) if (t) Destroy(t.gameObject);
     }
 }
+
 
 

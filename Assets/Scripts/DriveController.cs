@@ -6,7 +6,8 @@ public sealed class DriveController : MonoBehaviour
     public float maxSpeed = 130f / 3.6f;
     public float acceleration = 7.5f, brakeStrength = 5.5f;
     public float handbrakeGrip = .7f, handbrakeDeceleration = .35f;
-    public float steeringResponse = 15f;
+    public float steeringResponse = 22f;
+    public float driftAssist = 1f;
     public Transform bodyVisual;
     public Camera followCamera;
     public float Steering => steering;
@@ -19,18 +20,9 @@ public sealed class DriveController : MonoBehaviour
         Mathf.DeltaAngle(transform.eulerAngles.y, Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg);
     public float Slip => DriftAngle;
     public bool IsDrifting { get; private set; }
-    public bool SphereMode => sphereBody != null;
     public bool OwnsCollider(Collider collider) => collider &&
-        (collider.gameObject == sphereObject || collider.transform == transform || collider.transform.IsChildOf(transform));
-    const float SphereRadius = .65f;
-    Rigidbody sphereBody;
-    PhysicsMaterial sphereMaterial;
-    GameObject sphereObject;
-    Quaternion previousHeading, physicsHeading;
-    float lastFixedTime;
-    float inputThrottle, inputBrake, inputSteer;
-    bool inputDrift;
-    float driftEnter = 15f, driftExit = 10f;
+        (collider.transform == transform || collider.transform.IsChildOf(transform));
+    const float DriftEnter = 12f, DriftExit = 8f;
 
     CharacterController controller;
     Vector3 velocity;
@@ -51,93 +43,23 @@ public sealed class DriveController : MonoBehaviour
     static readonly float[] DriveScale = { 1, .86f, .73f, .62f, .53f, .46f };
 
     void Awake() { controller = GetComponent<CharacterController>(); }
-    void Start()
-    {
-        presentation = GetComponent<CarPresentation>();
-        EnableSphere();
-    }
-
-    void EnableSphere()
-    {
-        controller.enabled = false;
-        sphereObject = new GameObject("Rolling vehicle sphere");
-        sphereObject.transform.position = transform.position + Vector3.up * SphereRadius;
-        var shape = sphereObject.AddComponent<SphereCollider>();
-        shape.radius = SphereRadius;
-        if (!sphereMaterial)
-        {
-            sphereMaterial = new PhysicsMaterial("Vehicle sphere sliding")
-            {
-                dynamicFriction = 0, staticFriction = 0, bounciness = 0,
-                frictionCombine = PhysicsMaterialCombine.Minimum,
-                bounceCombine = PhysicsMaterialCombine.Minimum
-            };
-        }
-        shape.sharedMaterial = sphereMaterial;
-        sphereBody = sphereObject.AddComponent<Rigidbody>();
-        sphereBody.mass = 1200;
-        sphereBody.interpolation = RigidbodyInterpolation.Interpolate;
-        sphereBody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-        sphereBody.maxAngularVelocity = 100;
-        sphereBody.useGravity = false;
-        sphereBody.linearDamping = 0;
-        sphereBody.angularDamping = 0;
-        sphereBody.linearVelocity = velocity;
-        previousHeading = physicsHeading = transform.rotation;
-        lastFixedTime = Time.fixedTime;
-        yawRate = 0;
-        IsDrifting = false;
-    }
-
-    void DisableSphere()
-    {
-        velocity = sphereBody.linearVelocity;
-        velocity.y = 0;
-        transform.position = sphereBody.position - Vector3.up * SphereRadius;
-        transform.rotation = physicsHeading;
-        sphereObject.SetActive(false);
-        Destroy(sphereObject);
-        sphereObject = null;
-        sphereBody = null;
-        controller.enabled = true;
-        yawRate = 0;
-        IsDrifting = false;
-    }
-
-    void OnDestroy()
-    {
-        if (sphereObject) Destroy(sphereObject);
-        if (sphereMaterial) Destroy(sphereMaterial);
-    }
+    void Start() { presentation = GetComponent<CarPresentation>(); }
 
     void UpdateDriftState()
     {
         // Reverse driving and near-zero speeds do not count as drifting.
         bool eligible = Speed > 5 && Vector3.Dot(velocity, transform.forward) > 1;
         float angle = Mathf.Abs(DriftAngle);
-        IsDrifting = eligible && angle >= (IsDrifting ? driftExit : driftEnter);
+        IsDrifting = eligible && angle >= (IsDrifting ? DriftExit : DriftEnter);
     }
 
     void Update()
     {
-        if (Input.GetKeyDown(KeyCode.F6))
-        {
-            if (SphereMode) DisableSphere();
-            else EnableSphere();
-        }
         float throttle = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f;
         float brake = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f;
         float steer = (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1 : 0)
                     - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
         bool drift = Input.GetKey(KeyCode.Space);
-        inputThrottle = throttle; inputBrake = brake; inputSteer = steer; inputDrift = drift;
-        if (SphereMode)
-        {
-            float alpha = Mathf.Clamp01((Time.time - lastFixedTime) / Time.fixedDeltaTime);
-            transform.SetPositionAndRotation(sphereBody.transform.position - Vector3.up * SphereRadius,
-                Quaternion.Slerp(previousHeading, physicsHeading, alpha));
-            return;
-        }
         float frame = Mathf.Min(Time.deltaTime, .08f);
         if (frame <= 0) return;
         int steps = Mathf.CeilToInt(frame / .01f);
@@ -146,31 +68,9 @@ public sealed class DriveController : MonoBehaviour
         UpdateDriftState();
     }
 
-    void FixedUpdate()
-    {
-        if (!SphereMode) return;
-        previousHeading = physicsHeading;
-        transform.SetPositionAndRotation(sphereBody.position - Vector3.up * SphereRadius, physicsHeading);
-        velocity = sphereBody.linearVelocity;
-        velocity.y = 0;
-        float verticalVelocity = sphereBody.linearVelocity.y;
-        // Tire forces steer the chassis independently of the rolling collider.
-        float dt = Time.fixedDeltaTime / 2;
-        for (int i = 0; i < 2; i++) Simulate(dt, inputThrottle, inputBrake, inputSteer, inputDrift);
-        physicsHeading = transform.rotation;
-        lastFixedTime = Time.fixedTime;
-        sphereBody.linearVelocity = new Vector3(velocity.x, verticalVelocity, velocity.z);
-        // Gravity acts through the contact normal, so downhill acceleration is
-        // retained by the physics solver. Tire grip is handled by Simulate.
-        sphereBody.AddForce(Vector3.down * 24f, ForceMode.Acceleration);
-        // The frictionless collider rolls visually without adding contact drag.
-        sphereBody.angularVelocity = Vector3.Cross(Vector3.up, velocity) / SphereRadius;
-        UpdateDriftState();
-    }
-
     void Simulate(float dt, float throttle, float brake, float steer, bool drift)
     {
-        handbrake = Mathf.MoveTowards(handbrake, drift ? 1 : 0, dt * (drift ? 9 : 4));
+        handbrake = Mathf.MoveTowards(handbrake, drift ? 1 : 0, dt * (drift ? 9 : 2.5f));
         pedal = Mathf.MoveTowards(pedal, brake, dt * (brake > pedal ? 3 : 6));
         steering = Mathf.MoveTowards(steering, steer, steeringResponse * dt);
         Vector3 forward = transform.forward, right = transform.right;
@@ -210,14 +110,14 @@ public sealed class DriveController : MonoBehaviour
         else { reverseTime = 0; longitudinal = Mathf.MoveTowards(longitudinal, 0, .85f * dt); }
         longitudinal = Mathf.MoveTowards(longitudinal, 0, handbrakeDeceleration * handbrake * dt);
         // Gravity projected along the road. Keep the effect modest for arcade handling.
-        if (!SphereMode && (Mathf.Abs(previousLongitudinal) > .25f || throttle > 0 || brake > 0))
+        if (Mathf.Abs(previousLongitudinal) > .25f || throttle > 0 || brake > 0)
             longitudinal += Mathf.Clamp(24 * Vector3.Dot(groundNormal, forward), -12, 12) * dt;
         float blend = 1 - Mathf.Exp(-8 * dt);
         longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,
             Mathf.Clamp((longitudinal - previousLongitudinal) / dt, -20, 20), blend);
         velocity += forward * (longitudinal - Vector3.Dot(velocity, forward));
         Vector3 beforeTires = velocity;
-        float angle = steering * Mathf.Lerp(.82f, .36f, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(8, 33, Mathf.Abs(longitudinal))));
+        float angle = steering * Mathf.Lerp(1.02f, .48f, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(8, 33, Mathf.Abs(longitudinal))));
         float sub = dt / 4;
         for (int i = 0; i < 4; i++)
         {
@@ -237,6 +137,13 @@ public sealed class DriveController : MonoBehaviour
             float rf = rc * (float)System.Math.Tanh(Mathf.Lerp(62, 18, handbrake) * rearSlip / rc);
             float fl = ff * Mathf.Cos(angle);
             float yawAcceleration = (1.10f * fl - 1.34f * rf) / 1.65f;
+            // Help the chassis follow the direction of travel during recovery.
+            // Countersteering gives the driver more authority while sliding.
+            float slip = Mathf.Atan2(lateral, safe);
+            float recovery = Mathf.Clamp01((Mathf.Abs(slip) - .08f) * 5f);
+            float counter = Mathf.Clamp01(steering * Mathf.Sign(slip));
+            yawAcceleration += Mathf.Clamp(slip * 3f - yawRate * .25f, -2.5f, 2.5f)
+                * recovery * (.35f + .65f * counter) * driftAssist;
             float slowYaw = f / 2.44f * Mathf.Tan(angle);
             yawRate = Mathf.Clamp(yawRate + (dynamic * yawAcceleration + (1 - dynamic) * (slowYaw - yawRate) * 12) * sub, -3.2f, 3.2f);
             // Keep more forward momentum while the front tires steer.
@@ -249,7 +156,6 @@ public sealed class DriveController : MonoBehaviour
         float lateralNow = Vector3.Dot((velocity - beforeTires) / dt, transform.right);
         lateralAcceleration = Mathf.Lerp(lateralAcceleration, Mathf.Clamp(lateralNow, -13, 13), blend);
         velocity = Vector3.ClampMagnitude(velocity, maxSpeed);
-        if (SphereMode) return;
         vertical = controller.isGrounded ? -2 : vertical - 24 * dt;
         wallNormal = Vector3.zero;
         hitGuardrail = false;
@@ -295,7 +201,7 @@ public sealed class DriveController : MonoBehaviour
             for (int j = 0; j < count; j++)
             {
                 var h = wheelHits[j];
-                if (!h.collider || h.collider.gameObject == sphereObject || h.collider.transform == transform || h.collider.transform.IsChildOf(transform)
+                if (!h.collider || h.collider.transform == transform || h.collider.transform.IsChildOf(transform)
                     || h.normal.y < .5f || h.distance >= nearest) continue;
                 nearest = h.distance; best = h;
             }
@@ -338,5 +244,6 @@ public sealed class DriveController : MonoBehaviour
         }
     }
 }
+
 
 
