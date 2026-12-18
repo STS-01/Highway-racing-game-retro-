@@ -178,7 +178,7 @@ public sealed class CarPresentation : MonoBehaviour
             wheels[i].Rotate(forward / .39f * Mathf.Rad2Deg * Time.deltaTime,0,0,Space.Self);
         }
         steeringWheel.localRotation = Quaternion.Euler(0,0,-drive.Steering * 85);
-        float slide = drive.Speed > 8 ? Mathf.Clamp01((Mathf.Abs(drive.Slip) - 5) / 20) : 0;
+        float slide = drive.IsDrifting ? Mathf.Clamp01((Mathf.Abs(drive.DriftAngle) - 8) / 20) : 0;
         foreach (var ps in smoke)
         {
             var emission = ps.emission; emission.rateOverTime = slide * 60;
@@ -197,7 +197,7 @@ public sealed class CarPresentation : MonoBehaviour
     {
         Vector3 p = transform.TransformPoint(new Vector3(side,.55f,-1.22f));
         if (!Physics.Raycast(p + Vector3.up * .2f, Vector3.down, out RaycastHit hit, 2)) return;
-        if (hit.collider.transform.IsChildOf(transform)) return;
+        if (drive.OwnsCollider(hit.collider) || hit.collider.transform.IsChildOf(transform)) return;
         int i = markIndex++ % marks.Length;
         var t = marks[i]; t.position = hit.point + hit.normal * .015f;
         t.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(transform.forward,hit.normal), hit.normal);
@@ -208,4 +208,5 @@ public sealed class CarPresentation : MonoBehaviour
         foreach (var t in marks) if (t) Destroy(t.gameObject);
     }
 }
+
 

@@ -50,18 +50,20 @@ public sealed class DriveHud : MonoBehaviour
         float scale = Mathf.Min(Screen.width / 1280f,Screen.height / 720f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale,scale,1));
         float width = Screen.width / scale;
-        GUI.Box(new Rect(16,16,365,236),"",panel);
+        GUI.Box(new Rect(16,16,365,264),"",panel);
         GUI.Label(new Rect(30,24,335,34),$"{Mathf.CeilToInt(remaining)/60:00}:{Mathf.CeilToInt(remaining)%60:00}   /   TEST RUN",heading);
         GUI.Label(new Rect(30,60,335,28),$"SPEED  {drive.Speed*3.6f:000} km/h    GEAR  {drive.Gear}",label);
-        GUI.Label(new Rect(30,88,335,28),$"SLIP  {drive.Slip:0.0} deg    RPM  {drive.EngineRpm:0}",label);
+        GUI.Label(new Rect(30,88,335,28),$"DRIFT  {drive.DriftAngle:0.0}�  {(drive.IsDrifting ? "ACTIVE" : "-")}   RPM {drive.EngineRpm:0}",label);
         if (!running && result == null && GUI.Button(new Rect(30,120,172,34),"START TEST RUN")) running = true;
         if (result != null) GUI.Label(new Rect(30,120,335,32),result,heading);
         if (GUI.Button(new Rect(30,160,172,32),radioOn ? "RADIO: ON (R)" : "RADIO: OFF (R)")) ToggleRadio();
         GUI.Label(new Rect(210,162,160,28),radio && radio.clip ? "" : "No track",label);
         GUI.Label(new Rect(30,198,340,24),$"LIGHTS: {(visual && visual.LightsOn ? "ON" : "OFF")} (H)   RAIN: {(weather && weather.RainOn ? "ON" : "OFF")} (N)",label);
         GUI.Label(new Rect(30,222,340,24),$"LINE: {(course && course.GuideVisible ? "ON" : "OFF")} (L)",label);
+        GUI.Label(new Rect(30,246,340,24),$"PHYSICS: {(drive.SphereMode ? "SPHERE" : "CLASSIC")} (F6)",label);
         GUI.Label(new Rect(width-245,16,220,36),"TOUGE // TEST RUN",heading);
-        GUI.Label(new Rect(18,260,480,26),"WASD / Arrows   Space Drift   C Camera   RMB Orbit",label);
+        GUI.Label(new Rect(18,286,480,26),"WASD / Arrows   Space Drift   C Camera   RMB Orbit",label);
         GUI.matrix = old;
     }
 }
+

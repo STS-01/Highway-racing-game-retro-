@@ -52,7 +52,7 @@ public sealed class DrivingCamera : MonoBehaviour
             for (int i = 0; i < count; i++)
             {
                 var collider = hits[i].collider;
-                if (!collider || collider.transform == target || collider.transform.IsChildOf(target)) continue;
+                if (!collider || (drive && drive.OwnsCollider(collider)) || collider.transform == target || collider.transform.IsChildOf(target)) continue;
                 clearDistance = Mathf.Min(clearDistance, Mathf.Max(.35f, hits[i].distance - .12f));
             }
             // Follow the current rendered pose exactly. World-space damping
@@ -72,3 +72,4 @@ public sealed class DrivingCamera : MonoBehaviour
         if (view && drive) view.fieldOfView = Mathf.Lerp(75, 82, Mathf.Clamp01(drive.Speed / drive.maxSpeed));
     }
 }
+
