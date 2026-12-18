@@ -40,6 +40,8 @@ public sealed class DriveController : MonoBehaviour
     bool reverseSelected, reverseBraking;
     float rearWheelSpin;
     float arcadeDrift, arcadeDirection, arcadeEntryWindow, arcadeTravelRate;
+    // Rear-lock rotation assist with a short, progressive grip recovery.
+    float handbrakeSlide;
     int gear = 1;
     float rpm = 900, shiftTime;
     Vector3 wallNormal;
@@ -160,7 +162,7 @@ public sealed class DriveController : MonoBehaviour
             yawRate = 0;
             velocity = Vector3.zero;
         }
-        arcadeDrift = arcadeDirection = arcadeEntryWindow = arcadeTravelRate = 0;
+        arcadeDrift = arcadeDirection = arcadeEntryWindow = arcadeTravelRate = handbrakeSlide = 0;
         rearWheelSpin = 0;
         gear = 1; shiftTime = 0;
         rpm = Mathf.MoveTowards(rpm,Mathf.Clamp(900+speed*360,900,5500),13000*dt);
@@ -187,15 +189,27 @@ public sealed class DriveController : MonoBehaviour
         // Brake or lift ahead of a corner, then steer in and reapply power.
         // The input window survives a brief brake-to-throttle transition.
         arcadeEntryWindow = Mathf.Max(0,arcadeEntryWindow-dt);
-        if (!reversing && speed > 4.5f && (brake > .01f || throttle < .01f || handbrakePressed))
+        float entrySpeed = handbrakePressed ? 3.4f : 4.5f;
+        if (!reversing && speed > entrySpeed && (brake > .01f || throttle < .01f || handbrakePressed))
             arcadeEntryWindow = .48f;
         float steerAmount = Mathf.Abs(steering);
-        bool entry = !reversing && speed > 4.5f && steerAmount > .24f && arcadeEntryWindow > 0;
+        bool entry = !reversing && speed > entrySpeed && steerAmount > .24f && arcadeEntryWindow > 0;
         if (arcadeDrift < .08f)
             arcadeDirection = entry ? Mathf.Sign(steering) : 0;
         bool opposite = arcadeDirection*steering < -.12f;
         bool same = arcadeDirection*steering > .12f;
         float moving = Mathf.SmoothStep(0,1,Mathf.InverseLerp(3,7,speed));
+
+        // Normal drift is the existing lift/brake entry. Space also unloads
+        // the rear axle: increase rotation and reduce the path radius only
+        // while steering into the slide. On release, return to normal grip
+        // progressively, without snapping the travel direction or body yaw.
+        float lockGoal = !reversing && !opposite && same && speed > 3.4f
+            ? handbrake * Mathf.SmoothStep(0,1,Mathf.InverseLerp(3.4f,7,speed))
+                * Mathf.InverseLerp(.12f,.7f,steerAmount) : 0;
+        float lockRecovery = opposite || reversing || speed < 3 ? 5f : same ? 1.45f : 2.8f;
+        handbrakeSlide = Mathf.MoveTowards(handbrakeSlide,lockGoal,
+            dt*(lockGoal > handbrakeSlide ? 7.5f : lockRecovery));
         float goal = 0;
         if (!reversing && !opposite)
         {
@@ -204,7 +218,8 @@ public sealed class DriveController : MonoBehaviour
                 goal = moving * Mathf.Lerp(.55f,1,steerAmount);
         }
         float fade = opposite ? 3.6f : speed < 3 ? 5f : same ? 1.45f : 2.0f;
-        arcadeDrift = Mathf.MoveTowards(arcadeDrift,goal,dt*(goal>arcadeDrift ? 4.5f : fade));
+        arcadeDrift = Mathf.MoveTowards(arcadeDrift,goal,
+            dt*(goal>arcadeDrift ? Mathf.Lerp(4.5f,7.5f,handbrakeSlide) : fade));
         if (arcadeDrift < .001f && !entry) arcadeDirection = 0;
 
         // Speed is independent of the chassis yaw. Only pedals, slope and
@@ -219,6 +234,9 @@ public sealed class DriveController : MonoBehaviour
             // Full power maintains momentum in a tight slide rather than
             // launching the car past the corner's available radius.
             driveAccel *= Mathf.Lerp(1,.35f,arcadeDrift*steerAmount);
+            // Locked rear wheels contribute no drive; front drive can carry
+            // momentum. Releasing Space restores power without a speed jump.
+            driveAccel *= Mathf.Lerp(1,.60f,handbrake);
             signedSpeed = Mathf.Min(maxSpeed,signedSpeed+dt*(signedSpeed < 0 ? 8f : driveAccel));
         }
         else if (brake > .01f)
@@ -230,7 +248,8 @@ public sealed class DriveController : MonoBehaviour
         else { reverseTime = 0; signedSpeed = Mathf.MoveTowards(signedSpeed,0,(.9f+.28f*arcadeDrift)*dt); }
         if ((brake < .01f && throttle > .01f) || Mathf.Abs(signedSpeed) >= StopSpeed)
             signedSpeed += grade*dt;
-        signedSpeed = Mathf.MoveTowards(signedSpeed,0,handbrake*1.5f*dt);
+        // Rear lock is a rotation tool, not a second service brake.
+        signedSpeed = Mathf.MoveTowards(signedSpeed,0,handbrake*1.05f*dt);
         signedSpeed = Mathf.Clamp(signedSpeed,-maxSpeed*.30f,maxSpeed);
         // Uphill braking must not accidentally select reverse.
         if (!reversing && signedSpeed < 0) signedSpeed = 0;
@@ -239,7 +258,7 @@ public sealed class DriveController : MonoBehaviour
         float newSpeed = Mathf.Abs(signedSpeed);
         if (signedSpeed < -.01f)
         {
-            arcadeDrift = arcadeDirection = arcadeTravelRate = 0;
+            arcadeDrift = arcadeDirection = arcadeTravelRate = handbrakeSlide = 0;
             yawRate = -steering*Mathf.Min(newSpeed/4.0f,1.4f);
             transform.Rotate(0,yawRate*dt*Mathf.Rad2Deg,0,Space.World);
             velocity = -transform.forward*newSpeed;
@@ -252,9 +271,14 @@ public sealed class DriveController : MonoBehaviour
             float speedFactor = Mathf.InverseLerp(4,20,newSpeed);
             float radius = Mathf.Lerp(Mathf.Lerp(3.6f,12f,speedFactor),
                 Mathf.Lerp(3.4f,8.5f,speedFactor),arcadeDrift);
+            // A rear-lock slide cuts a noticeably tighter arc than a normal
+            // drift, but the speed-dependent budget still limits fast entries.
+            radius = Mathf.Lerp(radius,Mathf.Lerp(2.5f,6.3f,speedFactor),handbrakeSlide);
             float budget = Mathf.Lerp(15f,36f,arcadeDrift) *
                 (throttle > .01f && brake < .01f ? 1 : 1.12f);
-            float maxTurn = Mathf.Min(2.6f,Mathf.Min(newSpeed/radius,budget/Mathf.Max(newSpeed,1)));
+            budget *= Mathf.Lerp(1,1.35f,handbrakeSlide);
+            float maxTurn = Mathf.Min(Mathf.Lerp(2.6f,3.2f,handbrakeSlide),
+                Mathf.Min(newSpeed/radius,budget/Mathf.Max(newSpeed,1)));
             // During a countersteer, unwind the chassis before reversing the
             // travel arc. It still curves from driver input, never a road spline.
             float pathSteer = opposite
@@ -267,7 +291,9 @@ public sealed class DriveController : MonoBehaviour
             float travelYaw = oldTravel+arcadeTravelRate*dt*Mathf.Rad2Deg;
             velocity = Quaternion.Euler(0,travelYaw,0)*Vector3.forward*newSpeed;
             float oldOffset = Mathf.DeltaAngle(oldTravel,transform.eulerAngles.y);
-            float offsetGoal = arcadeDirection*arcadeDrift*Mathf.Lerp(24f,38f,speedFactor);
+            float normalAngle = Mathf.Lerp(24f,38f,speedFactor);
+            float lockAngle = Mathf.Lerp(43f,56f,speedFactor);
+            float offsetGoal = arcadeDirection*arcadeDrift*Mathf.Lerp(normalAngle,lockAngle,handbrakeSlide);
             // Body follows the actual travel direction plus slide angle.
             // Same-direction throttle and steering preserve the slide after
             // releasing Space; countersteer or neutral unwinds it smoothly.
@@ -276,9 +302,9 @@ public sealed class DriveController : MonoBehaviour
             float error = Mathf.Abs(offsetGoal-oldOffset);
             bool buildingAngle = !opposite && arcadeDirection*oldOffset >= 0
                 && arcadeDirection*offsetGoal > arcadeDirection*oldOffset;
-            float step = dt*(opposite ? 100f : 65f);
+            float step = dt*(opposite ? 100f : Mathf.Lerp(65f,110f,handbrakeSlide));
             if (buildingAngle)
-                step = Mathf.Min(step,error*(1-Mathf.Exp(-8.5f*dt)));
+                step = Mathf.Min(step,error*(1-Mathf.Exp(-Mathf.Lerp(8.5f,12f,handbrakeSlide)*dt)));
             float offset = error < .06f ? offsetGoal : Mathf.MoveTowards(oldOffset,offsetGoal,step);
             float bodyYaw = travelYaw+offset;
             yawRate = Mathf.DeltaAngle(transform.eulerAngles.y,bodyYaw)*Mathf.Deg2Rad/dt;
@@ -287,7 +313,7 @@ public sealed class DriveController : MonoBehaviour
         else
         {
             velocity = Vector3.zero;
-            yawRate = arcadeTravelRate = 0;
+            yawRate = arcadeTravelRate = handbrakeSlide = 0;
         }
         rearWheelSpin = Mathf.MoveTowards(rearWheelSpin,arcadeDrift*throttle*(1-handbrake)*.35f,dt*4);
         // Gear and revs remain an arcade estimate, using speed and wheelspin.
