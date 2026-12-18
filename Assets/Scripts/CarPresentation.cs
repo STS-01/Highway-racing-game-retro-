@@ -282,10 +282,10 @@ public sealed class CarPresentation : MonoBehaviour
             popupInternals[i]=BuildPopupHousing(pods[i],lampHousing,lidSeam);
             var go=new GameObject("Headlight"); go.transform.SetParent(pods[i],false);
             go.transform.localPosition=LampFaceCenter + Quaternion.Euler(-PopupAngle,0,0)*Vector3.forward*.055f;
-            go.transform.localRotation=Quaternion.Euler(BeamPitch,i==0 ? -5 : 5,0);
+            go.transform.localRotation=Quaternion.Euler(BeamPitch,i==0 ? -7.5f : 7.5f,0);
             lamps[i]=go.AddComponent<Light>(); lamps[i].type=LightType.Spot;
-            lamps[i].color=new Color(1,.90f,.74f); lamps[i].range=65; lamps[i].spotAngle=64;
-            lamps[i].innerSpotAngle=26; lamps[i].intensity=110; lamps[i].shadows=LightShadows.Soft;
+            lamps[i].color=new Color(1,.90f,.74f); lamps[i].range=65; lamps[i].spotAngle=80;
+            lamps[i].innerSpotAngle=36; lamps[i].intensity=110; lamps[i].shadows=LightShadows.Soft;
         }
         for (int i=0;i<2;i++) { smoke[i]=MakeSmoke(i==0 ? -.75f : .75f); trails[i]=MakeTrail(); }
     }
@@ -352,7 +352,7 @@ public sealed class CarPresentation : MonoBehaviour
             pods[i].localRotation=Quaternion.Euler(lampAngle,0,0);
             bool emerged = Mathf.Abs(lampAngle)>1.5f;
             if (popupInternals[i].gameObject.activeSelf != emerged) popupInternals[i].gameObject.SetActive(emerged);
-            lamps[i].transform.localRotation=Quaternion.Euler(-lampAngle,0,0) * Quaternion.Euler(BeamPitch,i==0 ? -5 : 5,0);
+            lamps[i].transform.localRotation=Quaternion.Euler(-lampAngle,0,0) * Quaternion.Euler(BeamPitch,i==0 ? -7.5f : 7.5f,0);
             lamps[i].enabled=lightsOn;
         }
         float forward=Vector3.Dot(drive.WorldVelocity,transform.forward);

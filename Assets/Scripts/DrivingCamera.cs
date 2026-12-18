@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 [DefaultExecutionOrder(100)]
 [RequireComponent(typeof(Camera))]
@@ -13,6 +14,10 @@ public sealed class DrivingCamera : MonoBehaviour
     [SerializeField] float followTime = .14f, yawTime = .24f;
     readonly RaycastHit[] hits = new RaycastHit[32];
     Camera view;
+    Volume retroVolume;
+    VolumeProfile retroProfile;
+    UniversalAdditionalCameraData cameraData;
+    bool retroEnabled=true;
     SpeedStreaks streaks;
     int mode;
     float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
@@ -26,10 +31,43 @@ public sealed class DrivingCamera : MonoBehaviour
     {
         view = GetComponent<Camera>();
         streaks = new SpeedStreaks(transform);
+        BuildRetroFilter();
+    }
+
+    // A restrained analog-camera grade. The scene is processed by URP
+    // before the HUD, leaving the warning icons clean and readable.
+    void BuildRetroFilter()
+    {
+        cameraData=view.GetUniversalAdditionalCameraData();
+        retroVolume=gameObject.AddComponent<Volume>();
+        retroVolume.isGlobal=true; retroVolume.priority=100;
+        retroProfile=ScriptableObject.CreateInstance<VolumeProfile>();
+        retroVolume.sharedProfile=retroProfile;
+        var grade=retroProfile.Add<ColorAdjustments>(true);
+        grade.postExposure.Override(.18f);
+        grade.contrast.Override(-7f);
+        grade.saturation.Override(-14f);
+        grade.colorFilter.Override(new Color(1f,.976f,.94f));
+        var grain=retroProfile.Add<FilmGrain>(true);
+        grain.type.Override(FilmGrainLookup.Medium1);
+        grain.intensity.Override(.27f);
+        grain.response.Override(.72f);
+        var vignette=retroProfile.Add<Vignette>(true);
+        vignette.intensity.Override(.13f);
+        vignette.smoothness.Override(.48f);
+        var fringe=retroProfile.Add<ChromaticAberration>(true);
+        fringe.intensity.Override(.045f);
+        cameraData.renderPostProcessing=true;
     }
 
     void Update()
     {
+        if(Input.GetKeyDown(KeyCode.V))
+        {
+            retroEnabled=!retroEnabled;
+            if(retroVolume) retroVolume.enabled=retroEnabled;
+            if(cameraData) cameraData.renderPostProcessing=retroEnabled;
+        }
         if (Input.GetKeyDown(KeyCode.C))
         {
             mode = (mode + 1) % 2;
@@ -146,7 +184,15 @@ public sealed class DrivingCamera : MonoBehaviour
         streaks.Render(view,wind*(mode==1 ? .4f : 1),dt);
     }
 
-    void OnDestroy() { if (streaks != null) streaks.Dispose(); }
+    void OnDestroy()
+    {
+        if (streaks != null) streaks.Dispose();
+        if(retroProfile)
+        {
+            foreach(var component in retroProfile.components) if(component) Destroy(component);
+            Destroy(retroProfile);
+        }
+    }
 
     // Subtle radial streaks live in camera space and stay clear of the road center.
     sealed class SpeedStreaks

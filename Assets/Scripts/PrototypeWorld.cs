@@ -7,7 +7,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     readonly List<float> routeDistance = new List<float>();
     readonly List<TurnSection> turns = new List<TurnSection>();
     struct TurnSection { public float start,end,angle; }
-    public struct TurnCue { public float distance, angle; }
+    public struct TurnCue { public int id; public float distance, angle; }
     readonly Dictionary<Vector2Int, List<int>> buckets = new Dictionary<Vector2Int, List<int>>();
     Material asphalt, soil, white, yellow, rail, pine;
     Mesh pineMesh;
@@ -261,12 +261,13 @@ public sealed class PrototypeWorld : MonoBehaviour
         if(Vector3.Dot(heading.normalized,tangent.normalized)<-.35f) return false;
         if(bestSegment==0 && progress<.01f)
             progress=Mathf.Min(0,Vector3.Dot(position-route[0],tangent.normalized));
-        foreach(var turn in turns)
+        for(int i=0;i<turns.Count;i++)
         {
+            var turn=turns[i];
             if(progress>turn.end) continue;
             float distance=turn.start-progress;
             if(distance>160) return false;
-            cue=new TurnCue{distance=Mathf.Max(0,distance),angle=turn.angle};
+            cue=new TurnCue{id=i,distance=Mathf.Max(0,distance),angle=turn.angle};
             return true;
         }
         return false;
