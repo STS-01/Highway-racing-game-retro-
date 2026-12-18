@@ -72,8 +72,8 @@ public sealed class DriveHud : MonoBehaviour
         GUI.DrawTexture(new Rect(badge.x + 2, badge.y + 2, 5, badge.height - 4), Texture2D.whiteTexture);
         GUI.color = previousColor;
         GUI.Label(new Rect(badge.x + 16, 65, 238, 30),
-            drive.Handbrake > .15f ? "REAR LOCK ACTIVE" : drive.IsDrifting ? "AWD DRIFT ACTIVE" : "RALLY AWD", modeTitle);
-        GUI.Label(new Rect(badge.x + 16, 99, 238, 24), drive.Handbrake > .15f ? "Rear lock / Front drive" : "Front 45% / Rear 55%", modeHint);
+            drive.Handbrake > .15f ? "REAR LOCK ACTIVE" : drive.PowerSlip > .45f ? "POWER SLIP ACTIVE" : drive.IsDrifting ? "AWD DRIFT ACTIVE" : "RALLY AWD", modeTitle);
+        GUI.Label(new Rect(badge.x + 16, 99, 238, 24), drive.Handbrake > .15f ? "Rear lock / Front drive" : $"Front {drive.ActiveFrontTorqueShare*100:0}% / Rear {(1-drive.ActiveFrontTorqueShare)*100:0}%", modeHint);
         string handling = drive.Oversteer > .35f && drive.Oversteer >= drive.Understeer ? "OVERSTEER"
             : drive.Understeer > .35f ? "UNDERSTEER" : "BALANCED";
         GUI.color = handling == "OVERSTEER" ? new Color(.30f,.85f,1f)
@@ -87,6 +87,7 @@ public sealed class DriveHud : MonoBehaviour
         GUI.matrix = old;
     }
 }
+
 
 
 

@@ -219,7 +219,7 @@ public sealed class CarPresentation : MonoBehaviour
             float rollingSpeed = i < 2 ? forward : forward * (1 + drive.RearWheelSpin) * (1-drive.Handbrake);
             wheels[i].Rotate(rollingSpeed/.34f*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
-        float slide=drive.Speed>5 ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
+        float slide=drive.Speed>2.5f ? Mathf.Max(drive.PowerSlip,Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle)))) : 0;
         foreach (var ps in smoke) { var e=ps.emission; e.rateOverTime=slide*45; }
     }
 
@@ -264,7 +264,7 @@ public sealed class CarPresentation : MonoBehaviour
     void LateUpdate()
     {
         if (!drive || trails[0]==null) return;
-        bool sliding=drive.Speed>5 && (drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);
+        bool sliding=drive.Speed>2.5f && (drive.PowerSlip>.25f || drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);
         for (int i=0;i<2;i++)
         {
             Trail trail=trails[i];
@@ -346,5 +346,6 @@ public sealed class CarPresentation : MonoBehaviour
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
     }
 }
+
 
 
