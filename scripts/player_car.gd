@@ -11,6 +11,7 @@ var brake_pedal := 0.0
 var reverse_hold := 0.0
 @export var rolling_drag := 0.85
 @export var max_steering_angle := 0.82
+@export var high_speed_steering_angle := 0.36
 @export var steering_response := 15.0
 @export var handbrake_grip := 2.2
 @export var handbrake_deceleration := 4.5
@@ -122,12 +123,13 @@ func _physics_process(delta: float) -> void:
     steering_input = move_toward(steering_input, steer, steering_response * delta)
     var world_momentum := old_basis * local_velocity
     var speed := absf(longitudinal_speed)
-    var wheel_angle := steering_input * max_steering_angle
+    var steering_limit := lerpf(max_steering_angle, high_speed_steering_angle, smoothstep(8.0, 33.0, speed))
+    var wheel_angle := steering_input * steering_limit
     var requested_yaw := -longitudinal_speed / 2.44 * tan(wheel_angle)
     # Approximate the tire friction circle while braking in a corner.
     var brake_utilization := clampf(brake_strength * brake_pedal / 9.0, 0.0, 0.9)
     var lateral_available := max_lateral_acceleration * sqrt(1.0 - brake_utilization * brake_utilization)
-    var yaw_limit := lateral_available / maxf(speed, 1.0) * 1.50
+    var yaw_limit := lateral_available / maxf(speed, 1.0)
     # The rear brake reduces grip and allows extra rotation while steering.
     requested_yaw *= 1.0 + 0.90 * handbrake_amount
     yaw_limit *= 1.0 + 0.65 * handbrake_amount
@@ -255,7 +257,8 @@ func _update_suspension(delta: float, steer: float, forward_speed: float) -> voi
             center_y = clampf(ground_local.y + 0.39, rest.y - 0.30, rest.y + 0.22)
         wheel_mounts[i].position.y = center_y
         average_compression += center_y - rest.y
-        wheel_mounts[i].rotation.y = -steer * max_steering_angle if rest.z < 0.0 else 0.0
+        var wheel_limit := lerpf(max_steering_angle, high_speed_steering_angle, smoothstep(8.0, 33.0, absf(forward_speed)))
+        wheel_mounts[i].rotation.y = -steer * wheel_limit if rest.z < 0.0 else 0.0
         wheel_nodes[i].rotate_x(-forward_speed * delta / 0.39)
     if not car_visual:
         return
@@ -575,10 +578,6 @@ func _build_cameras() -> void:
 
     cameras.append(_make_camera("Hood", Vector3(0, 1.35, -1.05), Vector3(0, 1.1, -14)))
     cameras.append(_make_camera("Bumper", Vector3(0, 0.62, -1.92), Vector3(0, 0.6, -14)))
-    var cockpit := _make_camera("Cockpit", Vector3(-0.06, 1.25, 0.08), Vector3(-0.06, -0.55, -14))
-    cockpit.fov = 52.0
-    cockpit.cull_mask &= ~EXTERIOR_LAYER
-    cameras.append(cockpit)
     _activate_camera()
 
 func _make_camera(camera_name: String, pos: Vector3, target: Vector3) -> Camera3D:
