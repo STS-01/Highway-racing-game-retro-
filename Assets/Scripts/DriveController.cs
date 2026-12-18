@@ -46,7 +46,8 @@ public sealed class DriveController : MonoBehaviour
     BoxCollider footprint;
     readonly Collider[] overlapHits = new Collider[24];
     readonly RaycastHit[] sweepHits = new RaycastHit[24];
-    static readonly Vector3 FootHalf = new Vector3(.86f,.19f,1.84f);
+    // Match the shorter body, with a small bumper clearance margin.
+    static readonly Vector3 FootHalf = new Vector3(.86f,.19f,1.76f);
     static readonly Vector3 FootCenter = new Vector3(0,.59f,0);
     Vector3 velocity;
     float yawRate, steering, handbrake, pedal, vertical, reverseTime;
@@ -62,6 +63,8 @@ public sealed class DriveController : MonoBehaviour
     Quaternion slopeRotation = Quaternion.identity;
     Vector3 bodySpring, springVelocity;
     float heave;
+    float visualHeading, visualYawVelocity, railVisualContactTime;
+    bool visualHeadingInitialized;
     CarPresentation presentation;
     readonly RaycastHit[] wheelHits = new RaycastHit[16];
     readonly float[] wheelHeights = { .34f, .34f, .34f, .34f };
@@ -92,6 +95,7 @@ public sealed class DriveController : MonoBehaviour
     void Update()
     {
         modeSwitchNotice = Mathf.Max(0,modeSwitchNotice-Time.deltaTime);
+        railVisualContactTime = Mathf.Max(0,railVisualContactTime-Time.deltaTime);
         if (Input.GetKeyDown(KeyCode.P)) ToggleDrivingMode();
         float throttle = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f;
         float brake = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f;
@@ -615,6 +619,7 @@ public sealed class DriveController : MonoBehaviour
             if (Mathf.Abs(normal.y) > .85f) continue;
             normal = RailContactNormal(rail,transform.TransformPoint(FootCenter),normal);
             if (normal.sqrMagnitude < .5f) continue;
+            railVisualContactTime = .15f;
             controller.Move(normal * (Mathf.Min(depth,.4f) + .015f));
             float into = Vector3.Dot(velocity,normal);
             if (into < 0) velocity -= normal * into;
@@ -643,6 +648,7 @@ public sealed class DriveController : MonoBehaviour
             nearest = h.distance; normal = n;
         }
         if (normal == Vector3.zero) return movement;
+        railVisualContactTime = .15f;
         float allowed = Mathf.Clamp(nearest - .02f,0,distance);
         Vector3 remainder = Vector3.ProjectOnPlane(direction * (distance-allowed),normal);
         float into = Vector3.Dot(velocity,normal);
@@ -687,7 +693,7 @@ public sealed class DriveController : MonoBehaviour
                 normalSum += best.normal; grounded++;
             }
             wheelHeights[i] = Mathf.Lerp(wheelHeights[i], targetHeight, 1 - Mathf.Exp(-18 * dt));
-            if (presentation) presentation.SetWheelHeight(i, wheelHeights[i]);
+
         }
         if (grounded > 0) groundNormal = (normalSum / grounded).normalized;
         else groundNormal = Vector3.up;
@@ -698,19 +704,45 @@ public sealed class DriveController : MonoBehaviour
         // Positive roll around local +Z leans the roof left in a right turn.
         float pitch = Mathf.Clamp(-longitudinalAcceleration * .005f, -.065f, .05f);
         float roll = Mathf.Clamp(lateralAcceleration * .006f, -.075f, .075f);
+        // A separate, bounded visual yaw spring eases into the slide and
+        // catches back up after release. This never changes the solver's
+        // chassis heading, travel arc, drift angle or steering input.
+        float chassisYaw = transform.eulerAngles.y;
+        float visualYawOffset = 0;
+        if (!visualHeadingInitialized || !ArcadeMode)
+        {
+            visualHeading = chassisYaw;
+            visualYawVelocity = 0;
+            visualHeadingInitialized = true;
+        }
+        else
+        {
+            visualHeading = Mathf.SmoothDampAngle(visualHeading,chassisYaw,ref visualYawVelocity,.105f,720,dt);
+            float maxLag = railVisualContactTime > 0 ? .8f : 4.5f;
+            visualYawOffset = Mathf.Clamp(Mathf.DeltaAngle(chassisYaw,visualHeading),-maxLag,maxLag);
+            visualHeading = chassisYaw+visualYawOffset;
+            // The outward weight transfer follows the curved travel path,
+            // not just the visually exaggerated chassis angle.
+            float travelLoad = Mathf.Clamp(arcadeTravelRate*Speed/16f,-1,1);
+            float moving = Mathf.SmoothStep(0,1,Mathf.InverseLerp(1,7,Speed));
+            roll = Mathf.Clamp(travelLoad*.13f+steering*Mathf.Lerp(.015f,.035f,arcadeDrift)*moving,-.16f,.16f);
+            pitch = Mathf.Clamp(-longitudinalAcceleration*.0075f,-.09f,.075f);
+        }
         bodySpring = Vector3.SmoothDamp(bodySpring, new Vector3(pitch, heave, roll),
-            ref springVelocity, .16f, Mathf.Infinity, dt);
-        Quaternion bodyRotation = slopeRotation * Quaternion.Euler(
-            bodySpring.x * Mathf.Rad2Deg, 0, bodySpring.z * Mathf.Rad2Deg);
+            ref springVelocity, ArcadeMode ? .19f : .16f, Mathf.Infinity, dt);
+        Quaternion bodyRotation = slopeRotation * Quaternion.Euler(0,visualYawOffset,0)
+            * Quaternion.Euler(bodySpring.x * Mathf.Rad2Deg,0,bodySpring.z * Mathf.Rad2Deg);
         Vector3 pivot = new Vector3(0, .55f, 0);
         bodyVisual.localRotation = bodyRotation;
         bodyVisual.localPosition = pivot - bodyRotation * pivot + Vector3.up * bodySpring.y;
+        if (presentation) presentation.UpdateWheelSuspension(dt);
     }
 
     void OnControllerColliderHit(ControllerColliderHit hit)
     {
         if (Mathf.Abs(hit.normal.y) > .65f) return;
         bool rail = IsRail(hit.collider);
+        if (rail) railVisualContactTime = .15f;
         Vector3 normal = rail ? RailContactNormal(hit.collider,hit.point,hit.normal)
             : Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
         if (normal.sqrMagnitude < .5f) return;

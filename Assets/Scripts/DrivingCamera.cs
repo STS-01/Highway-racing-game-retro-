@@ -131,7 +131,7 @@ public sealed class DrivingCamera : MonoBehaviour
         else
         {
             // Keep the existing bumper camera placement.
-            Vector3 offset = new Vector3(0,.62f,1.94f+speedEffect*.05f);
+            Vector3 offset = new Vector3(0,.62f,1.94f*CarPresentation.LengthScale+speedEffect*.05f);
             transform.SetPositionAndRotation(target.TransformPoint(offset),target.rotation);
             followPivot=target.position+Vector3.up*.95f;
         }

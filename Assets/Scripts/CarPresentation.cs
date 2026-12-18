@@ -2,9 +2,12 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
+[DefaultExecutionOrder(50)]
 public sealed class CarPresentation : MonoBehaviour
 {
     public DriveController drive;
+    public const float LengthScale = .92f;
+    public const float VisualAxleHalf = 1.10f * LengthScale;
     Transform exterior, cabin, body;
     readonly Transform[] mounts = new Transform[4], wheels = new Transform[4], pods = new Transform[2];
     readonly Light[] lamps = new Light[2];
@@ -107,7 +110,8 @@ public sealed class CarPresentation : MonoBehaviour
             for (int k=0;k<2;k++)
             {
                 float r = k==0 ? .345f : .39f;
-                v.Add(new Vector3(x,.34f+Mathf.Sin(a)*r,z+Mathf.Cos(a)*r));
+                // The body is shorter, but the tire opening stays circular.
+                v.Add(new Vector3(x,.34f+Mathf.Sin(a)*r,z+Mathf.Cos(a)*r/LengthScale));
             }
             if (j>0)
             {
@@ -121,6 +125,9 @@ public sealed class CarPresentation : MonoBehaviour
     public void Build(Transform bodyRoot)
     {
         body=bodyRoot; exterior=Group("Exterior",body); cabin=Group("Cabin",exterior);
+        // Only front-to-back body dimensions change. Wheel diameters,
+        // tire width and track width are unchanged.
+        exterior.localScale = new Vector3(1,1,LengthScale);
         paint=Mat(new Color(.88f,.85f,.75f),.72f); paint.SetFloat("_Metallic",.28f);
         dark=Mat(new Color(.025f,.032f,.04f),.28f);
         glass=Mat(new Color(.035f,.065f,.09f),.87f);
@@ -167,8 +174,8 @@ public sealed class CarPresentation : MonoBehaviour
         Box(exterior,"Grille",new Vector3(0,.60f,1.79f),new Vector3(.63f,.13f,.045f),dark);
         for (int i=0;i<4;i++)
         {
-            float x=i%2==0 ? -.75f : .75f, z=i<2 ? 1.10f : -1.10f;
-            mounts[i]=Group("Wheel mount",transform); mounts[i].localPosition=new Vector3(x,.34f,z);
+            float x=i%2==0 ? -.75f : .75f, z=i<2 ? VisualAxleHalf : -VisualAxleHalf;
+            mounts[i]=Group("Wheel mount",body); mounts[i].localPosition=new Vector3(x,.34f,z);
             wheels[i]=Group("Wheel rotation",mounts[i]);
             TirePart(wheels[i],.34f,.18f,dark);
             TirePart(wheels[i],.21f,.19f,metal);
@@ -192,7 +199,7 @@ public sealed class CarPresentation : MonoBehaviour
     ParticleSystem MakeSmoke(float x)
     {
         var go = new GameObject("Rear tire smoke"); go.transform.SetParent(transform, false);
-        go.transform.localPosition = new Vector3(x,.32f,-1.10f);
+        go.transform.localPosition = new Vector3(x,.32f,-VisualAxleHalf);
         var ps = go.AddComponent<ParticleSystem>();
         ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         var main = ps.main; main.loop = true; main.duration = 1.1f; main.startLifetime = 1.1f;
@@ -213,10 +220,30 @@ public sealed class CarPresentation : MonoBehaviour
         if (exterior) foreach (var r in exterior.GetComponentsInChildren<Renderer>(true)) r.enabled=!hideCar;
         foreach (var m in mounts) if (m) m.gameObject.SetActive(!hideCar);
     }
-    public void SetWheelHeight(int index, float height)
+    // Evaluate the same damped suspension travel in the tilted chassis'
+    // local frame. A vertical world ray locates the road, then the height
+    // is converted to chassis space so bank/roll isn't counted twice.
+    public void UpdateWheelSuspension(float dt)
     {
-        if (index<0 || index>=4 || !mounts[index]) return;
-        Vector3 p=mounts[index].localPosition; p.y=height; mounts[index].localPosition=p;
+        if (!body || !drive) return;
+        for (int i=0;i<4;i++)
+        {
+            if (!mounts[i]) continue;
+            Vector3 p = mounts[i].localPosition;
+            Vector3 anchor = body.TransformPoint(new Vector3(p.x,.34f,p.z));
+            Vector3 origin = anchor + Vector3.up*.61f;
+            int count = Physics.RaycastNonAlloc(origin,Vector3.down,groundHits,1.6f,~0,QueryTriggerInteraction.Ignore);
+            float nearest = float.MaxValue, target = .24f;
+            for (int j=0;j<count;j++)
+            {
+                var hit = groundHits[j];
+                if (!hit.collider || drive.OwnsCollider(hit.collider) || hit.normal.y < .5f || hit.distance >= nearest) continue;
+                nearest = hit.distance;
+                target = Mathf.Clamp(body.InverseTransformPoint(hit.point).y+.34f,.20f,.50f);
+            }
+            p.y = Mathf.Lerp(p.y,target,1-Mathf.Exp(-18*dt));
+            mounts[i].localPosition = p;
+        }
     }
     void Update()
     {
@@ -286,10 +313,18 @@ public sealed class CarPresentation : MonoBehaviour
     {
         if (!drive || trails[0]==null) return;
         bool sliding=drive.Speed>2.5f && (drive.PowerSlip>.25f || drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);
+        // Effects follow the actual rear wheels rather than their former
+        // positions on the upright parent.
+        for (int i=0;i<2;i++)
+        {
+            if (!smoke[i] || !mounts[i+2]) continue;
+            smoke[i].transform.SetPositionAndRotation(mounts[i+2].position-body.up*.02f,
+                body.rotation*Quaternion.Euler(-35,180,0));
+        }
         for (int i=0;i<2;i++)
         {
             Trail trail=trails[i];
-            Vector3 origin=transform.TransformPoint(new Vector3(i==0 ? -.75f : .75f,.75f,-1.10f));
+            Vector3 origin=mounts[i+2].position + Vector3.up*.41f;
             int count=Physics.RaycastNonAlloc(origin,Vector3.down,groundHits,1.7f,~0,QueryTriggerInteraction.Ignore);
             float nearest=float.MaxValue; RaycastHit best=default;
             for (int j=0;j<count;j++)
