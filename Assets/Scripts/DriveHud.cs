@@ -1,0 +1,67 @@
+using UnityEngine;
+
+public sealed class DriveHud : MonoBehaviour
+{
+    public DriveController drive;
+    public Vector3 finish;
+    float remaining = 900;
+    bool running, radioOn;
+    string result;
+    AudioSource radio;
+    CarPresentation visual;
+    TougeWeather weather;
+    CourseDetails course;
+    GUIStyle label, heading, panel;
+    void Start()
+    {
+        visual = GetComponent<CarPresentation>();
+        weather = FindFirstObjectByType<TougeWeather>();
+        course = FindFirstObjectByType<CourseDetails>();
+        radio = gameObject.AddComponent<AudioSource>();
+        radio.playOnAwake = false; radio.loop = true; radio.volume = .45f;
+        radio.clip = Resources.Load<AudioClip>("radio_track");
+    }
+    void ToggleRadio()
+    {
+        if (!radio || !radio.clip) return;
+        radioOn = !radioOn;
+        if (radioOn) radio.Play(); else radio.Stop();
+    }
+    void Update()
+    {
+        if (Input.GetKeyDown(KeyCode.R)) ToggleRadio();
+        if (!running) return;
+        remaining = Mathf.Max(0, remaining - Time.deltaTime);
+        if (Vector3.Distance(transform.position, finish) < 7) { result = "FINISH // RUN COMPLETE"; running = false; }
+        else if (remaining <= 0) { result = "TIME LIMIT"; running = false; }
+    }
+    void OnGUI()
+    {
+        if (!drive) return;
+        if (label == null)
+        {
+            label = new GUIStyle(GUI.skin.label) { fontSize = 17 };
+            label.normal.textColor = new Color(.84f,.88f,.92f);
+            heading = new GUIStyle(label) { fontSize = 25, fontStyle = FontStyle.Bold };
+            heading.normal.textColor = new Color(1,.83f,.50f);
+            panel = new GUIStyle(GUI.skin.box);
+        }
+        Matrix4x4 old = GUI.matrix;
+        float scale = Mathf.Min(Screen.width / 1280f,Screen.height / 720f);
+        GUI.matrix = Matrix4x4.Scale(new Vector3(scale,scale,1));
+        float width = Screen.width / scale;
+        GUI.Box(new Rect(16,16,365,236),"",panel);
+        GUI.Label(new Rect(30,24,335,34),$"{Mathf.CeilToInt(remaining)/60:00}:{Mathf.CeilToInt(remaining)%60:00}   /   TEST RUN",heading);
+        GUI.Label(new Rect(30,60,335,28),$"SPEED  {drive.Speed*3.6f:000} km/h    GEAR  {drive.Gear}",label);
+        GUI.Label(new Rect(30,88,335,28),$"SLIP  {drive.Slip:0.0} deg    RPM  {drive.EngineRpm:0}",label);
+        if (!running && result == null && GUI.Button(new Rect(30,120,172,34),"START TEST RUN")) running = true;
+        if (result != null) GUI.Label(new Rect(30,120,335,32),result,heading);
+        if (GUI.Button(new Rect(30,160,172,32),radioOn ? "RADIO: ON (R)" : "RADIO: OFF (R)")) ToggleRadio();
+        GUI.Label(new Rect(210,162,160,28),radio && radio.clip ? "" : "No track",label);
+        GUI.Label(new Rect(30,198,340,24),$"LIGHTS: {(visual && visual.LightsOn ? "ON" : "OFF")} (H)   RAIN: {(weather && weather.RainOn ? "ON" : "OFF")} (N)",label);
+        GUI.Label(new Rect(30,222,340,24),$"LINE: {(course && course.GuideVisible ? "ON" : "OFF")} (L)",label);
+        GUI.Label(new Rect(width-245,16,220,36),"TOUGE // TEST RUN",heading);
+        GUI.Label(new Rect(18,260,480,26),"WASD / Arrows   Space Drift   C Camera   RMB Orbit",label);
+        GUI.matrix = old;
+    }
+}
