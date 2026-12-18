@@ -61,32 +61,48 @@ public sealed class DriveHud : MonoBehaviour
         GUI.Label(new Rect(210,162,160,28),radio && radio.clip ? "" : "No track",label);
         GUI.Label(new Rect(30,198,340,24),$"LIGHTS: {(visual && visual.LightsOn ? "ON" : "OFF")} (H)   ROAD: DRY",label);
         GUI.Label(new Rect(30,222,340,24),$"LINE: {(course && course.GuideVisible ? "ON" : "OFF")} (L)",label);
-        Rect badge = new Rect(width - 276, 58, 260, 120);
+        Rect badge = new Rect(width - 276, 58, 260, 166);
         GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, false);
         Color previousColor = GUI.color;
         GUI.color = new Color(.10f,.13f,.18f);
         GUI.DrawTexture(new Rect(badge.x + 2, badge.y + 2, badge.width - 4, badge.height - 4),
             Texture2D.whiteTexture);
         GUI.color = previousColor;
-        GUI.color = drive.IsDrifting ? new Color(.30f,.85f,1f) : new Color(1f,.72f,.30f);
+        GUI.color = drive.ArcadeMode ? new Color(.35f,.91f,.78f) : new Color(1f,.72f,.30f);
         GUI.DrawTexture(new Rect(badge.x + 2, badge.y + 2, 5, badge.height - 4), Texture2D.whiteTexture);
         GUI.color = previousColor;
-        GUI.Label(new Rect(badge.x + 16, 65, 238, 30),
-            drive.Handbrake > .15f ? "REAR LOCK ACTIVE" : drive.PowerSlip > .45f ? "POWER SLIP ACTIVE" : drive.IsDrifting ? "AWD DRIFT ACTIVE" : "RALLY AWD", modeTitle);
-        GUI.Label(new Rect(badge.x + 16, 99, 238, 24), drive.Handbrake > .15f ? "Rear lock / Front drive" : $"Front {drive.ActiveFrontTorqueShare*100:0}% / Rear {(1-drive.ActiveFrontTorqueShare)*100:0}%", modeHint);
-        string handling = drive.Oversteer > .35f && drive.Oversteer >= drive.Understeer ? "OVERSTEER"
-            : drive.Understeer > .35f ? "UNDERSTEER" : "BALANCED";
-        GUI.color = handling == "OVERSTEER" ? new Color(.30f,.85f,1f)
-            : handling == "UNDERSTEER" ? new Color(1f,.68f,.30f) : Color.white;
-        GUI.Label(new Rect(badge.x + 16,123,238,25),handling,modeHint);
-        GUI.color = previousColor;
-        GUI.Label(new Rect(badge.x + 16,146,238,22),
-            $"Tire slip   F {drive.FrontSlipDegrees:0}°   R {drive.RearSlipDegrees:0}°",modeHint);
+        GUI.Label(new Rect(badge.x + 16,65,238,30),drive.ArcadeMode ? "TOUGE ARCADE" : "RALLY AWD",modeTitle);
+        if (drive.ArcadeMode)
+        {
+            string state = drive.Handbrake > .15f ? "HANDBRAKE" : drive.IsDrifting ? "DRIFT ACTIVE"
+                : drive.ArcadeEntryReady ? "TURN-IN READY" : "GRIP";
+            GUI.Label(new Rect(badge.x+16,99,238,24),state,modeHint);
+            GUI.Label(new Rect(badge.x+16,123,238,25),$"Drift angle   {drive.DriftAngle:0.0}°",modeHint);
+            GUI.Label(new Rect(badge.x+16,146,238,22),"Brake / lift • turn • throttle",modeHint);
+        }
+        else
+        {
+            string state = drive.Handbrake > .15f ? "REAR LOCK ACTIVE" : drive.PowerSlip > .45f ? "POWER SLIP ACTIVE"
+                : drive.IsDrifting ? "AWD DRIFT ACTIVE" : "GRIP";
+            GUI.Label(new Rect(badge.x+16,99,238,24),state,modeHint);
+            GUI.Label(new Rect(badge.x+16,123,238,23),drive.Handbrake > .15f ? "Rear lock / Front drive" :
+                $"Front {drive.ActiveFrontTorqueShare*100:0}% / Rear {(1-drive.ActiveFrontTorqueShare)*100:0}%",modeHint);
+            string handling = drive.Oversteer > .35f && drive.Oversteer >= drive.Understeer ? "OVERSTEER"
+                : drive.Understeer > .35f ? "UNDERSTEER" : "BALANCED";
+            GUI.color = handling == "OVERSTEER" ? new Color(.30f,.85f,1f)
+                : handling == "UNDERSTEER" ? new Color(1f,.68f,.30f) : Color.white;
+            GUI.Label(new Rect(badge.x + 16,146,238,25),handling,modeHint);
+            GUI.color = previousColor;
+            GUI.Label(new Rect(badge.x + 16,169,238,22),
+                $"Tire slip   F {drive.FrontSlipDegrees:0}°   R {drive.RearSlipDegrees:0}°",modeHint);
+        }
+        GUI.Label(new Rect(badge.x+16,193,238,25),drive.ModeSwitchBlocked ? "Stop car to switch mode" : "P  Switch mode (stopped)",modeHint);
         GUI.Label(new Rect(width-245,16,220,36),"TOUGE // TEST RUN",heading);
         GUI.Label(new Rect(18,286,480,26),"WASD / Arrows   Space Handbrake   C Camera   RMB Orbit",label);
         GUI.matrix = old;
     }
 }
+
 
 
 
