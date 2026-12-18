@@ -8,6 +8,7 @@ public sealed class CarPresentation : MonoBehaviour
     public DriveController drive;
     public const float LengthScale = .92f;
     public const float VisualAxleHalf = 1.10f * LengthScale;
+    public const float TireRadius = .31f; // slightly smaller, same width
     Transform exterior, cabin, body;
     readonly Transform[] mounts = new Transform[4], wheels = new Transform[4], pods = new Transform[2];
     readonly Light[] lamps = new Light[2];
@@ -15,7 +16,8 @@ public sealed class CarPresentation : MonoBehaviour
     readonly ParticleSystem[] smoke = new ParticleSystem[2];
     readonly Trail[] trails = new Trail[2];
     readonly RaycastHit[] groundHits = new RaycastHit[12];
-    Material paint, dark, glass, metal, red, lens, brakeLens, skidMaterial;
+    Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
+    readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
     float lampAngle;
     const float PopupAngle = -24f, BeamPitch = -1.0f, PopupHingeZ = 1.245f;
     static readonly Vector3 LampFaceCenter = new Vector3(0,-.155f,.4575f);
@@ -23,6 +25,41 @@ public sealed class CarPresentation : MonoBehaviour
     public bool LightsOn => lightsOn;
 
     static Material Mat(Color color, float smooth = 0) => PrototypeWorld.Surface(color, smooth);
+    // Original procedural surface maps: lightly weathered paint, rubber
+    // tread, fine metal grain and ribbed light lenses. No imported game art.
+    Texture2D CarTexture(int kind)
+    {
+        const int n = 128;
+        var tex = new Texture2D(n,n,TextureFormat.RGBA32,true);
+        var data = new Color[n*n]; var rng = new System.Random(281+kind*91);
+        for (int y=0;y<n;y++)
+        for (int x=0;x<n;x++)
+        {
+            float u = x/(float)n, v = y/(float)n, grain = (float)rng.NextDouble();
+            float mottled = (.5f+.5f*Mathf.Sin(2*Mathf.PI*(u*3+.22f*Mathf.Sin(v*2*Mathf.PI))))*
+                (.5f+.5f*Mathf.Cos(v*4*Mathf.PI));
+            float k;
+            if (kind == 0) k = .82f + .10f*mottled + .08f*grain;
+            else if (kind == 1)
+            {
+                float tread = Mathf.Abs(Mathf.Repeat(u*16+Mathf.Abs(v-.5f)*5,1)-.5f);
+                float channels = Mathf.Abs(Mathf.Repeat(v*4,1)-.5f);
+                k = (tread<.09f || channels<.065f ? .36f : .82f)+.12f*grain;
+            }
+            else if (kind == 2) k = .70f+.20f*grain+.10f*Mathf.Abs(Mathf.Sin(v*64*Mathf.PI));
+            else k = .65f+.24f*Mathf.Abs(Mathf.Sin(u*18*Mathf.PI))+.11f*grain;
+            data[y*n+x] = new Color(k,k,k,1);
+        }
+        tex.SetPixels(data); tex.Apply(true);
+        tex.wrapMode=TextureWrapMode.Repeat; tex.anisoLevel=8;
+        surfaceTextures.Add(tex); return tex;
+    }
+    void TextureMaterial(Material material,int kind)
+    {
+        var map=CarTexture(kind);
+        material.SetTexture("_BaseMap",map);
+        material.SetTexture("_MainTex",map);
+    }
     Transform Group(string name, Transform parent)
     {
         var t = new GameObject(name).transform; t.SetParent(parent, false); return t;
@@ -39,7 +76,28 @@ public sealed class CarPresentation : MonoBehaviour
     void MeshPart(Transform parent, string name, Vector3[] vertices, int[] triangles, Material mat)
     {
         var mesh = new Mesh { name = name };
-        mesh.vertices = vertices; mesh.triangles = triangles; mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        mesh.vertices = vertices; mesh.triangles = triangles; mesh.RecalculateNormals();
+        // Planar UVs per face, preserving the original smooth vertex normals.
+        // This gives bevels, hood and side panels usable UVs instead of a
+        // single texture sample over the entire procedural model.
+        Vector3[] normals=mesh.normals;
+        var pos=new Vector3[triangles.Length]; var normal=new Vector3[triangles.Length];
+        var uv=new Vector2[triangles.Length]; var indices=new int[triangles.Length];
+        for (int i=0;i<triangles.Length;i+=3)
+        {
+            Vector3 a=vertices[triangles[i]], b=vertices[triangles[i+1]], c=vertices[triangles[i+2]];
+            Vector3 face=Vector3.Cross(b-a,c-a);
+            float ax=Mathf.Abs(face.x), ay=Mathf.Abs(face.y), az=Mathf.Abs(face.z);
+            for(int j=0;j<3;j++)
+            {
+                int k=i+j, index=triangles[k]; Vector3 p=vertices[index];
+                pos[k]=p; normal[k]=normals[index]; indices[k]=k;
+                uv[k]=ay>=ax && ay>=az ? new Vector2(p.x,p.z) :
+                    ax>=az ? new Vector2(p.z,p.y) : new Vector2(p.x,p.y);
+            }
+        }
+        mesh.Clear(); mesh.vertices=pos; mesh.normals=normal; mesh.uv=uv; mesh.triangles=indices;
+        mesh.RecalculateBounds();
         var go = new GameObject(name); go.transform.SetParent(parent,false);
         go.AddComponent<MeshFilter>().sharedMesh = mesh; go.AddComponent<MeshRenderer>().sharedMaterial = mat;
     }
@@ -139,9 +197,9 @@ public sealed class CarPresentation : MonoBehaviour
             float a = Mathf.PI*j/16;
             for (int k=0;k<2;k++)
             {
-                float r = k==0 ? .345f : .39f;
+                float r = TireRadius+(k==0 ? .020f : .065f);
                 // The body is shorter, but the tire opening stays circular.
-                v.Add(new Vector3(x,.34f+Mathf.Sin(a)*r,z+Mathf.Cos(a)*r/LengthScale));
+                v.Add(new Vector3(x,TireRadius+Mathf.Sin(a)*r,z+Mathf.Cos(a)*r/LengthScale));
             }
             if (j>0)
             {
@@ -160,6 +218,7 @@ public sealed class CarPresentation : MonoBehaviour
         exterior.localScale = new Vector3(1,1,LengthScale);
         paint=Mat(new Color(.88f,.85f,.75f),.72f); paint.SetFloat("_Metallic",.28f);
         dark=Mat(new Color(.025f,.032f,.04f),.28f);
+        rubber=Mat(new Color(.085f,.09f,.095f),.18f);
         glass=Mat(new Color(.035f,.065f,.09f),.87f);
         metal=Mat(new Color(.49f,.51f,.50f),.75f);
         red=Mat(new Color(.32f,.012f,.008f),.55f);
@@ -167,6 +226,8 @@ public sealed class CarPresentation : MonoBehaviour
         brakeLens.EnableKeyword("_EMISSION");
         lens=Mat(new Color(1,.88f,.60f),.7f);
         lens.EnableKeyword("_EMISSION");
+        TextureMaterial(paint,0); TextureMaterial(rubber,1); TextureMaterial(metal,2);
+        TextureMaterial(brakeLens,3); TextureMaterial(lens,3);
         Hull(exterior,"Beveled hatchback body",new[] {
             new Vector4(-1.78f,.73f,.29f,.73f), new Vector4(-1.57f,.81f,.26f,.79f),
             new Vector4(-.90f,.83f,.25f,.80f), new Vector4(.72f,.83f,.25f,.79f),
@@ -205,10 +266,10 @@ public sealed class CarPresentation : MonoBehaviour
         for (int i=0;i<4;i++)
         {
             float x=i%2==0 ? -.75f : .75f, z=i<2 ? VisualAxleHalf : -VisualAxleHalf;
-            mounts[i]=Group("Wheel mount",body); mounts[i].localPosition=new Vector3(x,.34f,z);
+            mounts[i]=Group("Wheel mount",body); mounts[i].localPosition=new Vector3(x,TireRadius,z);
             wheels[i]=Group("Wheel rotation",mounts[i]);
-            TirePart(wheels[i],.34f,.18f,dark);
-            TirePart(wheels[i],.21f,.19f,metal);
+            TirePart(wheels[i],TireRadius,.18f,rubber);
+            TirePart(wheels[i],.195f,.19f,metal);
             TirePart(wheels[i],.065f,.20f,dark);
         }
         Material lampHousing=Mat(new Color(.105f,.115f,.13f),.32f);
@@ -262,16 +323,16 @@ public sealed class CarPresentation : MonoBehaviour
         {
             if (!mounts[i]) continue;
             Vector3 p = mounts[i].localPosition;
-            Vector3 anchor = body.TransformPoint(new Vector3(p.x,.34f,p.z));
+            Vector3 anchor = body.TransformPoint(new Vector3(p.x,TireRadius,p.z));
             Vector3 origin = anchor + Vector3.up*.61f;
             int count = Physics.RaycastNonAlloc(origin,Vector3.down,groundHits,1.6f,~0,QueryTriggerInteraction.Ignore);
-            float nearest = float.MaxValue, target = .24f;
+            float nearest = float.MaxValue, target = .21f;
             for (int j=0;j<count;j++)
             {
                 var hit = groundHits[j];
                 if (!hit.collider || drive.OwnsCollider(hit.collider) || hit.normal.y < .5f || hit.distance >= nearest) continue;
                 nearest = hit.distance;
-                target = Mathf.Clamp(body.InverseTransformPoint(hit.point).y+.34f,.20f,.50f);
+                target = Mathf.Clamp(body.InverseTransformPoint(hit.point).y+TireRadius,.17f,.47f);
             }
             p.y = Mathf.Lerp(p.y,target,1-Mathf.Exp(-18*dt));
             mounts[i].localPosition = p;
@@ -299,9 +360,9 @@ public sealed class CarPresentation : MonoBehaviour
         {
             mounts[i].localRotation=Quaternion.Euler(0,i<2 ? drive.Steering*Mathf.Lerp(48,24,Mathf.Clamp01(drive.Speed/30)) : 0,0);
             float rollingSpeed = i < 2 ? forward : forward * (1 + drive.RearWheelSpin) * (1-drive.Handbrake);
-            wheels[i].Rotate(rollingSpeed/.34f*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
+            wheels[i].Rotate(rollingSpeed/TireRadius*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
-        float slide=drive.Speed>2.5f ? Mathf.Max(drive.PowerSlip,Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle)))) : 0;
+        float slide=drive.Speed>2.5f ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
         foreach (var ps in smoke) { var e=ps.emission; e.rateOverTime=slide*45; }
     }
 
@@ -346,7 +407,7 @@ public sealed class CarPresentation : MonoBehaviour
     void LateUpdate()
     {
         if (!drive || trails[0]==null) return;
-        bool sliding=drive.Speed>2.5f && (drive.PowerSlip>.25f || drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);
+        bool sliding=drive.Speed>2.5f && (drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);
         // Effects follow the actual rear wheels rather than their former
         // positions on the upright parent.
         for (int i=0;i<2;i++)
@@ -434,5 +495,6 @@ public sealed class CarPresentation : MonoBehaviour
             if (trail.owner) Destroy(trail.owner);
         }
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
+        foreach(var tex in surfaceTextures) if(tex) Destroy(tex);
     }
 }

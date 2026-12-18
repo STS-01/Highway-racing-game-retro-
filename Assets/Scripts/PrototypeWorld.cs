@@ -4,6 +4,10 @@ using UnityEngine;
 public sealed class PrototypeWorld : MonoBehaviour
 {
     readonly List<Vector3> route = new List<Vector3>();
+    readonly List<float> routeDistance = new List<float>();
+    readonly List<TurnSection> turns = new List<TurnSection>();
+    struct TurnSection { public float start,end,angle; }
+    public struct TurnCue { public float distance, angle; }
     readonly Dictionary<Vector2Int, List<int>> buckets = new Dictionary<Vector2Int, List<int>>();
     Material asphalt, soil, white, yellow, rail, pine;
     Mesh pineMesh;
@@ -22,9 +26,9 @@ public sealed class PrototypeWorld : MonoBehaviour
     Material streetMetal, streetHousing, streetGlow;
     readonly List<Matrix4x4> streetBars = new List<Matrix4x4>(), streetCases = new List<Matrix4x4>(), streetFaces = new List<Matrix4x4>();
     readonly List<Vector3> streetPositions = new List<Vector3>(), streetDirections = new List<Vector3>();
-    readonly Light[] streetPool = new Light[8];
-    readonly int[] nearestStreet = new int[8];
-    readonly float[] streetDistances = new float[8];
+    readonly Light[] streetPool = new Light[12];
+    readonly int[] nearestStreet = new int[12];
+    readonly float[] streetDistances = new float[12];
     float nextStreetUpdate;
     Vector3 startForward, startSide, finishForward, finishSide;
     float finishGrade;
@@ -63,6 +67,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         foreach (var shade in pineShades) shade.enableInstancing = true;
         MakeRoute();
         IndexRoute();
+        BuildTurnCues();
         MakeTerrain();
         MakeForest();
         MakeRoad();
@@ -195,6 +200,78 @@ public sealed class PrototypeWorld : MonoBehaviour
             }
         }
     }
+    // Curvature cues are derived from the actual centerline and decoded
+    // once; they do not influence the player's steering or physics.
+    void BuildTurnCues()
+    {
+        routeDistance.Add(0);
+        for(int i=1;i<route.Count;i++)
+            routeDistance.Add(routeDistance[i-1]+Vector3.Distance(route[i-1],route[i]));
+        int sign=0; float start=0,end=0,total=0;
+        for(int i=1;i<route.Count-1;i++)
+        {
+            Vector3 a=route[i]-route[i-1], b=route[i+1]-route[i]; a.y=b.y=0;
+            float angle=Vector3.SignedAngle(a,b,Vector3.up);
+            float span=Mathf.Max(.1f,(a.magnitude+b.magnitude)*.5f);
+            int next=Mathf.Abs(angle)/span>=.55f ? (angle>0 ? 1 : -1) : 0;
+            float at=routeDistance[i];
+            if(sign!=0 && ((next!=0 && next!=sign) || at-end>8))
+            {
+                if(Mathf.Abs(total)>=17) turns.Add(new TurnSection{start=start,end=end,angle=total});
+                sign=0; total=0;
+            }
+            if(next==0) continue;
+            if(sign==0) { sign=next; start=routeDistance[i-1]; }
+            end=routeDistance[i+1]; total+=angle;
+        }
+        if(sign!=0 && Mathf.Abs(total)>=17) turns.Add(new TurnSection{start=start,end=end,angle=total});
+    }
+
+    public bool UpcomingTurn(Vector3 position,Vector3 heading,ref int hint,out TurnCue cue)
+    {
+        cue=default;
+        if(route.Count<2 || turns.Count==0) return false;
+        float best=float.MaxValue, progress=0;
+        int bestSegment=0;
+        // Prefer the previous nearby section so switchbacks next to one
+        // another don't cause the warning to jump ahead to the wrong road.
+        for(int pass=0;pass<2;pass++)
+        {
+            if(pass==0 && (hint<0 || hint>=route.Count-1)) continue;
+            int from=pass==0 ? Mathf.Max(0,hint-20) : 0;
+            int to=pass==0 ? Mathf.Min(route.Count-2,hint+20) : route.Count-2;
+            for(int i=from;i<=to;i++)
+            {
+                Vector3 a=route[i], v=route[i+1]-a, d=position-a;
+                v.y=d.y=0;
+                float t=Mathf.Clamp01(Vector3.Dot(d,v)/Mathf.Max(.001f,v.sqrMagnitude));
+                float sq=(d-v*t).sqrMagnitude;
+                float dy=position.y-Mathf.Lerp(route[i].y,route[i+1].y,t);
+                sq+=dy*dy*.5f;
+                if(sq>=best) continue;
+                best=sq; bestSegment=i;
+                progress=Mathf.Lerp(routeDistance[i],routeDistance[i+1],t);
+            }
+            if(best<49) break;
+        }
+        hint=bestSegment;
+        if(best>225) return false;
+        Vector3 tangent=route[bestSegment+1]-route[bestSegment]; tangent.y=0;
+        heading.y=0;
+        if(Vector3.Dot(heading.normalized,tangent.normalized)<-.35f) return false;
+        if(bestSegment==0 && progress<.01f)
+            progress=Mathf.Min(0,Vector3.Dot(position-route[0],tangent.normalized));
+        foreach(var turn in turns)
+        {
+            if(progress>turn.end) continue;
+            float distance=turn.start-progress;
+            if(distance>160) return false;
+            cue=new TurnCue{distance=Mathf.Max(0,distance),angle=turn.angle};
+            return true;
+        }
+        return false;
+    }
+
     Vector2 RoadInfo(float x, float z)
     {
         var key = new Vector2Int(Mathf.FloorToInt(x / Bucket), Mathf.FloorToInt(z / Bucket));
@@ -317,16 +394,9 @@ public sealed class PrototypeWorld : MonoBehaviour
     void MakeTerrain()
     {
         const int size = 64, n = 16;
-        var green = Surface(new Color(.16f,.23f,.13f));
-        green.SetTexture("_BaseMap", GroundTexture());
-        green.SetTexture("_MainTex", GroundTexture());
-        var moss = Surface(new Color(.19f,.255f,.145f));
-        var stone = Surface(new Color(.26f,.255f,.23f));
-        foreach (var surface in new[] { moss, stone })
-        {
-            surface.SetTexture("_BaseMap", GroundTexture());
-            surface.SetTexture("_MainTex", GroundTexture());
-        }
+        var green = Surface(Color.white,.10f); ApplyGroundTexture(green,0);
+        var moss = Surface(Color.white,.12f); ApplyGroundTexture(moss,1);
+        var stone = Surface(Color.white,.17f); ApplyGroundTexture(stone,2);
         const float reach = 440;
         int minX = Mathf.FloorToInt((routeBounds.min.x-reach)/size);
         int maxX = Mathf.CeilToInt((routeBounds.max.x+reach)/size);
@@ -346,7 +416,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 int a = z * (n + 1) + x;
                 float wx = ox + x * 4, wz = oz + z * 4;
                 verts[a] = new Vector3(wx, Ground(wx, wz), wz);
-                uv[a] = new Vector2(wx, wz) / 8;
+                uv[a] = new Vector2(wx, wz) / 4;
                 if (x < n && z < n) tris.AddRange(new[] { a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2 });
             }
             var normals = new Vector3[verts.Length];
@@ -362,7 +432,7 @@ public sealed class PrototypeWorld : MonoBehaviour
                 normals[a] = new Vector3(left-right,8,back-front).normalized;
             }
             var mesh = new Mesh { vertices = verts, uv = uv, triangles = tris.ToArray(), normals = normals };
-            mesh.RecalculateBounds();
+            mesh.RecalculateBounds(); mesh.RecalculateTangents();
             float steepness = 0;
             foreach (var normal in normals) steepness += 1 - normal.y;
             steepness /= normals.Length;
@@ -377,25 +447,66 @@ public sealed class PrototypeWorld : MonoBehaviour
         float a = Ground(x0,z0), b = Ground(x0+4,z0), c = Ground(x0,z0+4), d = Ground(x0+4,z0+4);
         return fx+fz <= 1 ? a+(b-a)*fx+(c-a)*fz : d+(c-d)*(1-fx)+(b-d)*(1-fz);
     }
-    Texture2D groundTexture;
-    Texture2D GroundTexture()
+    readonly Texture2D[] groundTextures=new Texture2D[4], groundNormals=new Texture2D[4];
+    // Tileable multi-scale dirt, grass, rock and gravel textures. Both color
+    // and micro relief use the same signal; no extra terrain polygons.
+    static float TileHash(int x,int y,int size,int seed)
     {
-        if (groundTexture) return groundTexture;
-        const int n = 128;
-        groundTexture = new Texture2D(n, n, TextureFormat.RGBA32, true);
-        var pixels = new Color[n * n];
-        var rng = new System.Random(29);
-        for (int y = 0; y < n; y++)
-        for (int x = 0; x < n; x++)
+        unchecked
         {
-            float u = x / (float)n * Mathf.PI * 2, v = y / (float)n * Mathf.PI * 2;
-            float noise = .79f + .07f * Mathf.Sin(3*u + Mathf.Sin(2*v)) * Mathf.Cos(4*v)
-                + .12f * (float)rng.NextDouble();
-            pixels[y*n+x] = new Color(noise, noise, noise);
+            uint h=(uint)((x%size+size)%size*73856093 ^ (y%size+size)%size*19349663 ^ seed*83492791);
+            h ^= h>>13; h *= 1274126177u; h ^= h>>16;
+            return (h&0xffff)/65535f;
         }
-        groundTexture.SetPixels(pixels); groundTexture.Apply(true);
-        groundTexture.wrapMode = TextureWrapMode.Repeat; groundTexture.anisoLevel = 4;
-        return groundTexture;
+    }
+    static float TileNoise(float u,float v,int cells,int seed)
+    {
+        float x=u*cells,y=v*cells; int ix=Mathf.FloorToInt(x),iy=Mathf.FloorToInt(y);
+        float fx=x-ix,fy=y-iy; fx=fx*fx*(3-2*fx); fy=fy*fy*(3-2*fy);
+        return Mathf.Lerp(Mathf.Lerp(TileHash(ix,iy,cells,seed),TileHash(ix+1,iy,cells,seed),fx),
+            Mathf.Lerp(TileHash(ix,iy+1,cells,seed),TileHash(ix+1,iy+1,cells,seed),fx),fy);
+    }
+    void ApplyGroundTexture(Material mat,int kind)
+    {
+        if(!groundTextures[kind])
+        {
+            const int n=256;
+            var color=new Texture2D(n,n,TextureFormat.RGBA32,true);
+            var normal=new Texture2D(n,n,TextureFormat.RGBA32,true,true);
+            var pixels=new Color[n*n]; var normals=new Color[n*n]; var relief=new float[n*n];
+            Color[] lo={new Color(.09f,.13f,.065f),new Color(.105f,.145f,.075f),
+                new Color(.15f,.14f,.12f),new Color(.13f,.11f,.085f)};
+            Color[] hi={new Color(.34f,.40f,.19f),new Color(.35f,.41f,.24f),
+                new Color(.43f,.41f,.37f),new Color(.37f,.32f,.24f)};
+            int seed=73+kind*17;
+            for(int y=0;y<n;y++)
+            for(int x=0;x<n;x++)
+            {
+                float u=x/(float)n,v=y/(float)n;
+                float broad=TileNoise(u,v,4,seed), mid=TileNoise(u,v,16,seed+1),
+                    fine=TileNoise(u,v,64,seed+2), grit=TileHash(x,y,n,seed+3);
+                float pattern=Mathf.Clamp01(.30f*broad+.34f*mid+.22f*fine+.14f*grit);
+                if(kind>=2) pattern=Mathf.Clamp01(pattern*.85f+.20f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(.48f,.82f,fine)));
+                pixels[y*n+x]=Color.Lerp(lo[kind],hi[kind],pattern);
+                relief[y*n+x]=.30f*mid+.46f*fine+.24f*grit;
+            }
+            for(int y=0;y<n;y++)
+            for(int x=0;x<n;x++)
+            {
+                float dx=relief[y*n+(x+1)%n]-relief[y*n+(x+n-1)%n];
+                float dy=relief[((y+1)%n)*n+x]-relief[((y+n-1)%n)*n+x];
+                Vector3 q=new Vector3(-dx*.95f,-dy*.95f,1).normalized;
+                normals[y*n+x]=new Color(q.x*.5f+.5f,q.y*.5f+.5f,q.z*.5f+.5f,q.x*.5f+.5f);
+            }
+            color.SetPixels(pixels);color.Apply(true);
+            normal.SetPixels(normals);normal.Apply(true);
+            color.wrapMode=normal.wrapMode=TextureWrapMode.Repeat;
+            color.anisoLevel=normal.anisoLevel=8;
+            groundTextures[kind]=color; groundNormals[kind]=normal;
+        }
+        mat.SetTexture("_BaseMap",groundTextures[kind]);mat.SetTexture("_MainTex",groundTextures[kind]);
+        mat.SetTexture("_BumpMap",groundNormals[kind]);mat.SetFloat("_BumpScale",.8f);
+        mat.EnableKeyword("_NORMALMAP");
     }
     void MakeForest()
     {
@@ -535,7 +646,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             distance += Vector3.Distance(route[i-1],route[i]);
             if (distance < next) continue;
-            next = distance + 38;
+            next += 22; // denser alternating street lighting
             Vector3 side = Side(i)*sideSign;
             sideSign = -sideSign;
             Vector3 foot = route[i] + side*6.3f;
@@ -559,8 +670,8 @@ public sealed class PrototypeWorld : MonoBehaviour
             var go = new GameObject("Nearby street light");
             go.transform.SetParent(transform,false);
             var light = go.AddComponent<Light>(); light.type=LightType.Spot;
-            light.color=new Color(1,.74f,.44f); light.range=22; light.spotAngle=100;
-            light.innerSpotAngle=65; light.intensity=65; light.shadows=LightShadows.None;
+            light.color=new Color(1,.74f,.44f); light.range=26; light.spotAngle=110;
+            light.innerSpotAngle=68; light.intensity=65; light.shadows=LightShadows.None;
             light.enabled=false; streetPool[i]=light;
         }
     }
@@ -570,7 +681,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (!playerCar || Time.time < nextStreetUpdate) return;
         nextStreetUpdate = Time.time + .2f;
         for (int i=0;i<nearestStreet.Length;i++)
-        { nearestStreet[i]=-1; streetDistances[i]=60*60; }
+        { nearestStreet[i]=-1; streetDistances[i]=82*82; }
         for (int s=0;s<streetPositions.Count;s++)
         {
             float d=(streetPositions[s]-playerCar.position).sqrMagnitude;
@@ -761,8 +872,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         mesh.SetVertices(verts); mesh.SetTriangles(tris,0); mesh.SetUVs(0,uv);
         mesh.RecalculateNormals(); mesh.RecalculateBounds();
-        var gravel = Surface(new Color(.24f,.22f,.17f));
-        gravel.SetTexture("_BaseMap",GroundTexture());
+        mesh.RecalculateTangents();
+        var gravel = Surface(Color.white,.17f);
+        ApplyGroundTexture(gravel,3);
         MeshObject("Gravel shoulder",mesh,gravel,true);
     }
 
@@ -966,7 +1078,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 75; camGo.AddComponent<AudioListener>();
         var follow = camGo.AddComponent<DrivingCamera>(); follow.target = car.transform; follow.drive = drive; follow.visual = visual;
         drive.followCamera = cam;
-        var hud = car.AddComponent<DriveHud>(); hud.drive = drive; hud.finish = route[route.Count - 1];
+        var hud = car.AddComponent<DriveHud>(); hud.drive = drive; hud.world = this; hud.finish = route[route.Count - 1];
     }
     void MakeLighting()
     {
