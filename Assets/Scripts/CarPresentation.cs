@@ -215,7 +215,8 @@ public sealed class CarPresentation : MonoBehaviour
         for (int i=0;i<4;i++)
         {
             mounts[i].localRotation=Quaternion.Euler(0,i<2 ? drive.Steering*Mathf.Lerp(48,24,Mathf.Clamp01(drive.Speed/30)) : 0,0);
-            wheels[i].Rotate(forward/.34f*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
+            float rollingSpeed = i < 2 ? forward : forward * (1 + drive.RearWheelSpin) * (1-drive.Handbrake);
+            wheels[i].Rotate(rollingSpeed/.34f*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
         float slide=drive.Speed>5 ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
         foreach (var ps in smoke) { var e=ps.emission; e.rateOverTime=slide*45; }
@@ -344,3 +345,4 @@ public sealed class CarPresentation : MonoBehaviour
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
     }
 }
+

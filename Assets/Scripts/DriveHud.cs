@@ -72,13 +72,14 @@ public sealed class DriveHud : MonoBehaviour
         GUI.DrawTexture(new Rect(badge.x + 2, badge.y + 2, 5, badge.height - 4), Texture2D.whiteTexture);
         GUI.color = previousColor;
         GUI.Label(new Rect(badge.x + 16, 65, 238, 30),
-            drive.IsDrifting ? "AWD DRIFT ACTIVE" : "RALLY AWD", modeTitle);
-        GUI.Label(new Rect(badge.x + 16, 99, 238, 24), drive.Handbrake > .15f ? "Rear brake / Front drive" : "Front 45% / Rear 55%", modeHint);
+            drive.Handbrake > .15f ? "REAR LOCK ACTIVE" : drive.IsDrifting ? "AWD DRIFT ACTIVE" : "RALLY AWD", modeTitle);
+        GUI.Label(new Rect(badge.x + 16, 99, 238, 24), drive.Handbrake > .15f ? "Rear lock / Front drive" : "Front 45% / Rear 55%", modeHint);
         GUI.Label(new Rect(width-245,16,220,36),"TOUGE // TEST RUN",heading);
-        GUI.Label(new Rect(18,286,480,26),"WASD / Arrows   Space Drift   C Camera   RMB Orbit",label);
+        GUI.Label(new Rect(18,286,480,26),"WASD / Arrows   Space Handbrake   C Camera   RMB Orbit",label);
         GUI.matrix = old;
     }
 }
+
 
 
 
