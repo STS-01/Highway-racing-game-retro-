@@ -209,9 +209,8 @@ public sealed class CarPresentation : MonoBehaviour
 
     public void SetView(int mode)
     {
-        bool hideCar = mode == 2;
+        bool hideCar = mode == 1;
         if (exterior) foreach (var r in exterior.GetComponentsInChildren<Renderer>(true)) r.enabled=!hideCar;
-        if (cabin) cabin.gameObject.SetActive(mode != 1);
         foreach (var m in mounts) if (m) m.gameObject.SetActive(!hideCar);
     }
     public void SetWheelHeight(int index, float height)
@@ -368,7 +367,3 @@ public sealed class CarPresentation : MonoBehaviour
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
     }
 }
-
-
-
-

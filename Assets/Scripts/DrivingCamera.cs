@@ -7,7 +7,7 @@ public sealed class DrivingCamera : MonoBehaviour
     public Transform target;
     public DriveController drive;
     public CarPresentation visual;
-    [SerializeField] float chaseDistance = 5.2f;
+    [SerializeField] float chaseDistance = 4.4f;
     [SerializeField] float chasePitch = 12f;
     [SerializeField] float followTime = .14f, yawTime = .24f;
     readonly RaycastHit[] hits = new RaycastHit[32];
@@ -30,7 +30,7 @@ public sealed class DrivingCamera : MonoBehaviour
     {
         if (Input.GetKeyDown(KeyCode.C))
         {
-            mode = (mode + 1) % 3;
+            mode = (mode + 1) % 2;
             orbitYaw = orbitPitch = orbitYawVelocity = orbitPitchVelocity = 0;
             idleTime = 0;
             initialized = false;
@@ -103,7 +103,7 @@ public sealed class DrivingCamera : MonoBehaviour
             Vector3 prediction = velocity; prediction.y = 0;
             if ((pivot-followPivot).sqrMagnitude > 36) followPivot=pivot;
             else followPivot = Vector3.Lerp(followPivot+prediction*dt,pivot,1-Mathf.Exp(-dt/Mathf.Max(.03f,followTime)));
-            float distance = chaseDistance + speedEffect*1.05f + accelerationEffect*.25f;
+            float distance = chaseDistance + speedEffect*.75f + accelerationEffect*.20f;
             Quaternion orbit = Quaternion.Euler(Mathf.Clamp(chasePitch+orbitPitch,-8,60),followYaw+orbitYaw,0);
             Vector3 desired = followPivot + orbit*Vector3.back*distance;
             if ((desired-followPosition).sqrMagnitude > 100) followPosition=desired;
@@ -130,15 +130,13 @@ public sealed class DrivingCamera : MonoBehaviour
         }
         else
         {
-            // Hood and bumper keep the road visible as the field of view expands.
-            Vector3 offset = mode == 1 ? new Vector3(0,1.10f,.20f-speedEffect*.06f)
-                : new Vector3(0,.62f,1.94f+speedEffect*.05f);
-            Quaternion tilt = mode == 1 ? Quaternion.Euler(1.5f,0,0) : Quaternion.identity;
-            transform.SetPositionAndRotation(target.TransformPoint(offset),target.rotation*tilt);
+            // Keep the existing bumper camera placement.
+            Vector3 offset = new Vector3(0,.62f,1.94f+speedEffect*.05f);
+            transform.SetPositionAndRotation(target.TransformPoint(offset),target.rotation);
             followPivot=target.position+Vector3.up*.95f;
         }
 
-        float baseFov = mode == 1 ? 70 : mode == 2 ? 72 : 70;
+        float baseFov = mode == 1 ? 72 : 70;
         float desiredFov = baseFov + speedEffect*10 + accelerationEffect*2.5f;
         view.fieldOfView = Mathf.SmoothDamp(view.fieldOfView,desiredFov,ref fovVelocity,.28f,30,dt);
         float wind = Mathf.SmoothStep(0,1,Mathf.InverseLerp(12,34,speed));

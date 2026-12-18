@@ -3,8 +3,8 @@ using UnityEngine;
 [RequireComponent(typeof(CharacterController))]
 public sealed class DriveController : MonoBehaviour
 {
-    public float maxSpeed = 130f / 3.6f;
-    public float acceleration = 5.2f, brakeStrength = 5.5f;
+    public float maxSpeed = 120f / 3.6f;
+    public float acceleration = 5.2f, brakeStrength = 6.05f;
     public float frontTorqueShare = .45f;
     // Full lock uses sliding friction rather than normal rolling-tire grip.
     public float handbrakeDeceleration = 2.8f;
@@ -178,7 +178,7 @@ public sealed class DriveController : MonoBehaviour
         }
         else if (brake > .01f)
         {
-            if (signedSpeed > .12f) { reverseTime = 0; signedSpeed = Mathf.MoveTowards(signedSpeed,0,8f*pedal*dt); }
+            if (signedSpeed > .12f) { reverseTime = 0; signedSpeed = Mathf.MoveTowards(signedSpeed,0,8.8f*pedal*dt); }
             else
             {
                 reverseTime = throttle > .01f ? 0 : reverseTime+dt;
