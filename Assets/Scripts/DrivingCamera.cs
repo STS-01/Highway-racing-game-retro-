@@ -1,16 +1,21 @@
 using UnityEngine;
 
+[RequireComponent(typeof(Camera))]
 public sealed class DrivingCamera : MonoBehaviour
 {
     public Transform target;
     public DriveController drive;
     public CarPresentation visual;
-    int mode;
+    [SerializeField] float chaseDistance = 4.2f;
+    [SerializeField] float chaseHeight = 1.65f;
+    readonly RaycastHit[] hits = new RaycastHit[32];
     Camera view;
-    bool initialized;
+    int mode;
     float orbitYaw, orbitPitch;
     Vector3 lastMouse;
+
     void Awake() { view = GetComponent<Camera>(); }
+
     void Update()
     {
         if (Input.GetKeyDown(KeyCode.C))
@@ -19,32 +24,51 @@ public sealed class DrivingCamera : MonoBehaviour
             orbitYaw = orbitPitch = 0;
             if (visual) visual.SetCockpit(mode == 3);
         }
-        if (mode == 0 && Input.GetMouseButton(1))
+        if (mode == 0 && Input.GetMouseButton(1) && !Input.GetMouseButtonDown(1))
         {
-            if (!Input.GetMouseButtonDown(1))
-            {
-                Vector3 delta = Input.mousePosition - lastMouse;
-                orbitYaw += delta.x * .25f;
-                orbitPitch = Mathf.Clamp(orbitPitch - delta.y * .25f,-25,48);
-            }
+            Vector3 delta = Input.mousePosition - lastMouse;
+            orbitYaw += delta.x * .25f;
+            orbitPitch = Mathf.Clamp(orbitPitch - delta.y * .25f, -25, 48);
         }
         lastMouse = Input.mousePosition;
         if (Input.GetKeyDown(KeyCode.Escape)) orbitYaw = orbitPitch = 0;
     }
+
     void LateUpdate()
     {
         if (!target) return;
-        Vector3[] offsets = { new Vector3(0,2.2f,-6), new Vector3(0,1.1f,1.5f),
-            new Vector3(0,.65f,2.1f), new Vector3(-.34f,1.17f,-.15f) };
-        Vector3 pos = target.TransformPoint(mode == 0
-            ? Quaternion.Euler(orbitPitch,orbitYaw,0) * offsets[mode] : offsets[mode]);
-        Quaternion rot = Quaternion.LookRotation(target.forward + (mode == 0 ? Vector3.down * .15f : Vector3.zero), Vector3.up);
-        if (mode == 0 && (Mathf.Abs(orbitYaw) > .01f || Mathf.Abs(orbitPitch) > .01f))
-            rot = Quaternion.LookRotation(target.TransformPoint(new Vector3(0,1,0)) - pos,Vector3.up);
-        if (!initialized) { transform.position = pos; transform.rotation = rot; initialized = true; }
-        if (mode == 0) transform.position = Vector3.Lerp(transform.position, pos, 1 - Mathf.Exp(-9 * Time.deltaTime));
-        else transform.position = pos;
-        transform.rotation = Quaternion.Slerp(transform.rotation, rot, 1 - Mathf.Exp(-12 * Time.deltaTime));
+        if (mode == 0)
+        {
+            Vector3 pivot = target.position + Vector3.up * 1.05f;
+            Vector3 offset = Quaternion.Euler(orbitPitch, orbitYaw, 0)
+                * new Vector3(0, chaseHeight - 1.05f, -chaseDistance);
+            Vector3 desired = pivot + target.rotation * offset;
+            Vector3 ray = desired - pivot;
+            float distance = ray.magnitude;
+            Vector3 direction = ray / Mathf.Max(distance, .001f);
+            int count = Physics.SphereCastNonAlloc(pivot, .18f, direction, hits,
+                distance, ~0, QueryTriggerInteraction.Ignore);
+            float clearDistance = distance;
+            for (int i = 0; i < count; i++)
+            {
+                var collider = hits[i].collider;
+                if (!collider || collider.transform == target || collider.transform.IsChildOf(target)) continue;
+                clearDistance = Mathf.Min(clearDistance, Mathf.Max(.35f, hits[i].distance - .12f));
+            }
+            // Follow the current rendered pose exactly. World-space damping
+            // added several metres of lag at speed in the previous camera.
+            transform.position = pivot + direction * clearDistance;
+            Vector3 look = target.forward + Vector3.down * .17f;
+            if (Mathf.Abs(orbitYaw) > .01f || Mathf.Abs(orbitPitch) > .01f)
+                look = target.position + Vector3.up * 1.0f - transform.position;
+            transform.rotation = Quaternion.LookRotation(look, Vector3.up);
+        }
+        else
+        {
+            Vector3 offset = mode == 1 ? new Vector3(0,1.1f,1.5f)
+                : mode == 2 ? new Vector3(0,.65f,2.1f) : new Vector3(-.34f,1.17f,-.15f);
+            transform.SetPositionAndRotation(target.TransformPoint(offset), target.rotation);
+        }
         if (view && drive) view.fieldOfView = Mathf.Lerp(75, 82, Mathf.Clamp01(drive.Speed / drive.maxSpeed));
     }
 }

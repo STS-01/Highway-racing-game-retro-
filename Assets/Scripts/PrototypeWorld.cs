@@ -254,23 +254,50 @@ public sealed class PrototypeWorld : MonoBehaviour
         Ribbon("Left edge", -3.84f, -3.72f, .105f, white, false, false);
         Ribbon("Right edge", 3.72f, 3.84f, .105f, white, false, false);
         Ribbon("Center dashes", -.055f, .055f, .11f, yellow, false, true);
-        for (int i = 0; i < route.Count - 1; i += 2)
+        BuildGuardrail(-1);
+        BuildGuardrail(1);
+    }
+
+    // Sweep both faces along the same samples as the road. Collision uses
+    // vertical faces only, so a grazing car cannot catch the top of a box.
+    void BuildGuardrail(float sideSign)
+    {
+        var visualVerts = new List<Vector3>(); var visualTris = new List<int>();
+        var wallVerts = new List<Vector3>(); var wallTris = new List<int>();
+        for (int i = 0; i < route.Count - 1; i++)
         {
-            foreach (float side in new[] { -1f, 1f })
-            {
-                Vector3 a = route[i] + Side(i) * side * 4.55f;
-                int j = Mathf.Min(i + 2, route.Count - 1);
-                Vector3 b = route[j] + Side(j) * side * 4.55f;
-                Vector3 mid = (a + b) * .5f + Vector3.up * .8f;
-                var beam = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                beam.name = "Guardrail";
-                beam.transform.SetParent(transform);
-                beam.transform.position = mid;
-                beam.transform.rotation = Quaternion.LookRotation(b - a);
-                beam.transform.localScale = new Vector3(.16f, .32f, Vector3.Distance(a, b) + .04f);
-                beam.GetComponent<Renderer>().sharedMaterial = rail;
-            }
+            Vector3 s0 = Side(i), s1 = Side(i + 1);
+            Vector3 p0 = route[i] + s0 * (sideSign * 4.55f) + Vector3.up * .65f;
+            Vector3 p1 = route[i+1] + s1 * (sideSign * 4.55f) + Vector3.up * .65f;
+            Vector3 l0 = p0 - s0 * .11f, r0 = p0 + s0 * .11f;
+            Vector3 l1 = p1 - s1 * .11f, r1 = p1 + s1 * .11f;
+            Vector3 up = Vector3.up * .17f, wallUp = Vector3.up * .25f;
+            AddFace(visualVerts, visualTris, l0+up, l1+up, r1+up, r0+up, Vector3.up);
+            AddFace(visualVerts, visualTris, l0-up, r0-up, r1-up, l1-up, Vector3.down);
+            AddFace(visualVerts, visualTris, l0-up, l1-up, l1+up, l0+up, -(s0+s1));
+            AddFace(visualVerts, visualTris, r0-up, r0+up, r1+up, r1-up, s0+s1);
+            AddFace(wallVerts, wallTris, l0-wallUp, l1-wallUp, l1+wallUp, l0+wallUp, -(s0+s1));
+            AddFace(wallVerts, wallTris, r0-wallUp, r0+wallUp, r1+wallUp, r1-wallUp, s0+s1);
         }
+        var visual = new Mesh { name = "Continuous guardrail", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        visual.SetVertices(visualVerts); visual.SetTriangles(visualTris, 0); visual.RecalculateNormals(); visual.RecalculateBounds();
+        MeshObject("Guardrail visual", visual, rail);
+        var wall = new Mesh { name = "Guardrail barrier", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        wall.SetVertices(wallVerts); wall.SetTriangles(wallTris, 0); wall.RecalculateBounds();
+        var barrier = new GameObject("GuardrailCollision");
+        barrier.transform.SetParent(transform, false);
+        barrier.AddComponent<MeshCollider>().sharedMesh = wall;
+    }
+
+    static void AddFace(List<Vector3> vertices, List<int> triangles,
+        Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal)
+    {
+        int n = vertices.Count;
+        vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
+        if (Vector3.Dot(Vector3.Cross(b-a, c-a), normal) >= 0)
+            triangles.AddRange(new[] { n, n+1, n+2, n, n+2, n+3 });
+        else
+            triangles.AddRange(new[] { n, n+2, n+1, n, n+3, n+2 });
     }
     void Ribbon(string name, float left, float right, float height, Material mat, bool collision, bool dashed)
     {
@@ -396,3 +423,4 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 }
+

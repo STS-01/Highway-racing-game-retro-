@@ -133,6 +133,7 @@ public sealed class CarPresentation : MonoBehaviour
         var go = new GameObject("Rear tire smoke"); go.transform.SetParent(transform, false);
         go.transform.localPosition = new Vector3(x,.35f,-1.22f);
         var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         var main = ps.main; main.loop = true; main.duration = 1.1f; main.startLifetime = 1.1f;
         main.startSpeed = 1.2f; main.startSize = new ParticleSystem.MinMaxCurve(.10f,.28f);
         main.startColor = new Color(.65f,.68f,.72f,.35f); main.simulationSpace = ParticleSystemSimulationSpace.World;
@@ -200,3 +201,4 @@ public sealed class CarPresentation : MonoBehaviour
         foreach (var t in marks) if (t) Destroy(t.gameObject);
     }
 }
+
