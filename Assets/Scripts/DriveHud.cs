@@ -11,7 +11,9 @@ public sealed class DriveHud : MonoBehaviour
     CarPresentation visual;
     TougeWeather weather;
     CourseDetails course;
-    GUIStyle label, heading, panel;
+    GUIStyle label, heading, panel, modeTitle, modeHint;
+    bool modeKnown, lastSphere;
+    float modeNoticeUntil;
     void Start()
     {
         visual = GetComponent<CarPresentation>();
@@ -30,6 +32,13 @@ public sealed class DriveHud : MonoBehaviour
     void Update()
     {
         if (Input.GetKeyDown(KeyCode.R)) ToggleRadio();
+        if (drive)
+        {
+            bool sphere = drive.SphereMode;
+            if (modeKnown && sphere != lastSphere) modeNoticeUntil = Time.unscaledTime + 2f;
+            lastSphere = sphere;
+            modeKnown = true;
+        }
         if (!running) return;
         remaining = Mathf.Max(0, remaining - Time.deltaTime);
         if (Vector3.Distance(transform.position, finish) < 7) { result = "FINISH // RUN COMPLETE"; running = false; }
@@ -45,12 +54,15 @@ public sealed class DriveHud : MonoBehaviour
             heading = new GUIStyle(label) { fontSize = 25, fontStyle = FontStyle.Bold };
             heading.normal.textColor = new Color(1,.83f,.50f);
             panel = new GUIStyle(GUI.skin.box);
+            modeTitle = new GUIStyle(label) { fontSize = 22, fontStyle = FontStyle.Bold };
+            modeTitle.normal.textColor = Color.white;
+            modeHint = new GUIStyle(label) { fontSize = 14 };
         }
         Matrix4x4 old = GUI.matrix;
         float scale = Mathf.Min(Screen.width / 1280f,Screen.height / 720f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale,scale,1));
         float width = Screen.width / scale;
-        GUI.Box(new Rect(16,16,365,264),"",panel);
+        GUI.Box(new Rect(16,16,365,236),"",panel);
         GUI.Label(new Rect(30,24,335,34),$"{Mathf.CeilToInt(remaining)/60:00}:{Mathf.CeilToInt(remaining)%60:00}   /   TEST RUN",heading);
         GUI.Label(new Rect(30,60,335,28),$"SPEED  {drive.Speed*3.6f:000} km/h    GEAR  {drive.Gear}",label);
         GUI.Label(new Rect(30,88,335,28),$"DRIFT  {drive.DriftAngle:0.0}�  {(drive.IsDrifting ? "ACTIVE" : "-")}   RPM {drive.EngineRpm:0}",label);
@@ -60,7 +72,22 @@ public sealed class DriveHud : MonoBehaviour
         GUI.Label(new Rect(210,162,160,28),radio && radio.clip ? "" : "No track",label);
         GUI.Label(new Rect(30,198,340,24),$"LIGHTS: {(visual && visual.LightsOn ? "ON" : "OFF")} (H)   RAIN: {(weather && weather.RainOn ? "ON" : "OFF")} (N)",label);
         GUI.Label(new Rect(30,222,340,24),$"LINE: {(course && course.GuideVisible ? "ON" : "OFF")} (L)",label);
-        GUI.Label(new Rect(30,246,340,24),$"PHYSICS: {(drive.SphereMode ? "SPHERE" : "CLASSIC")} (F6)",label);
+        bool sphereMode = drive.SphereMode;
+        Rect badge = new Rect(width - 276, 58, 260, 76);
+        GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, false);
+        Color previousColor = GUI.color;
+        GUI.color = new Color(.10f,.13f,.18f);
+        GUI.DrawTexture(new Rect(badge.x + 2, badge.y + 2, badge.width - 4, badge.height - 4),
+            Texture2D.whiteTexture);
+        GUI.color = previousColor;
+        Color accent = sphereMode ? new Color(.30f,.85f,1f) : new Color(1f,.72f,.30f);
+        GUI.color = accent;
+        GUI.DrawTexture(new Rect(badge.x + 2, badge.y + 2, 5, badge.height - 4), Texture2D.whiteTexture);
+        GUI.color = previousColor;
+        GUI.Label(new Rect(badge.x + 16, 65, 238, 30),
+            sphereMode ? "PHYSICS: SPHERE" : "PHYSICS: CLASSIC", modeTitle);
+        GUI.Label(new Rect(badge.x + 16, 99, 238, 24),
+            Time.unscaledTime < modeNoticeUntil ? "Mode switched  /  F6 to toggle" : "F6 to switch physics", modeHint);
         GUI.Label(new Rect(width-245,16,220,36),"TOUGE // TEST RUN",heading);
         GUI.Label(new Rect(18,286,480,26),"WASD / Arrows   Space Drift   C Camera   RMB Orbit",label);
         GUI.matrix = old;
