@@ -47,6 +47,8 @@ public sealed class DriveController : MonoBehaviour
     Vector3 velocity;
     float yawRate, steering, handbrake, pedal, vertical, reverseTime;
     float rearSlide, rearWheelSpin, loadTransfer, powerSlip;
+    // The lever can release immediately without the tires regaining lateral grip instantly.
+    float rearGripRecovery;
     int gear = 1;
     float rpm = 900, shiftTime;
     Vector3 wallNormal;
@@ -108,6 +110,15 @@ public sealed class DriveController : MonoBehaviour
         float longitudinal = Vector3.Dot(velocity, forward);
         float previousLongitudinal = longitudinal;
         float entrySpeed = velocity.magnitude;
+        float entrySlip = Mathf.Atan2(Vector3.Dot(velocity,right),Mathf.Max(.01f,longitudinal));
+        bool continuingDrift = throttle > .01f && steering*entrySlip < -.025f;
+        bool correctingDrift = steering*entrySlip > .025f;
+        // Retain lost rear lateral traction briefly after unlocking the wheels.
+        // Recover faster when the driver countersteers, brakes, or stops.
+        float recoverySpeed = entrySpeed < 2.5f || brake > .01f ? 6f
+            : correctingDrift ? 4.2f : continuingDrift ? 1.65f : 2.8f;
+        rearGripRecovery = Mathf.MoveTowards(rearGripRecovery,handbrakePressed ? 1 : 0,
+            dt*(handbrakePressed ? 14f : recoverySpeed));
         // Rear grip is controlled by measured axle slip, not by a commanded drift
         // angle or a remembered steering direction. After the lever is released,
         // throttle can keep the disturbed rear tires sliding until they recover.
@@ -249,6 +260,9 @@ public sealed class DriveController : MonoBehaviour
                 if (!front)
                 {
                     sideLimit *= Mathf.Lerp(1,.20f,powerSlip*(1-handbrake));
+                    // Release mechanical braking immediately, but blend
+                    // rolling lateral bite back in as the tire re-grips.
+                    sideLimit *= Mathf.Lerp(1,.30f,rearGripRecovery);
                     driveForce *= Mathf.Lerp(1,.50f,powerSlip*(1-handbrake));
                 }
                 float slip = Mathf.Atan2(tireSide,Mathf.Max(Mathf.Abs(tireForward),3));
@@ -292,8 +306,14 @@ public sealed class DriveController : MonoBehaviour
             // limiter intervened around 37 degrees, even with the lever pulled.
             float excess = forwardTravel ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(
                 Mathf.Lerp(.77f,1.18f,handbrake),Mathf.Lerp(1.32f,1.65f,handbrake),Mathf.Abs(slipAngle))) : 1;
+            bool steeringIntoSlide = throttle > .01f && steering*slipAngle < -.025f && Mathf.Abs(steering) > .08f;
+            float autoRecovery = Mathf.Lerp(1,.25f,rearGripRecovery);
+            // Hold off the automatic straighten-out while the driver is still
+            // steering into a powered slide. Very large rotation can still recover.
+            if (steeringIntoSlide)
+                autoRecovery *= Mathf.Lerp(.32f,1,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.95f,1.35f,Mathf.Abs(slipAngle))));
             float spinDamping = (yawRate*1.6f + Mathf.Clamp(-slipAngle*1.4f,-2,2))
-                * excess * Mathf.Clamp01(driftAssist) * Mathf.Lerp(1,.30f,handbrake) * Mathf.Lerp(1,.65f,powerSlip);
+                * excess * Mathf.Clamp01(driftAssist) * Mathf.Lerp(1,.30f,handbrake) * Mathf.Lerp(1,.65f,powerSlip) * autoRecovery;
             float yawAccel = moment / 1.50f - yawRate*(.65f+1.4f*powerSlip) - spinDamping;
             // Resist runaway rotation only when the measured slide gets large,
             // or the driver countersteers. Never impose a target drift angle.
@@ -305,8 +325,11 @@ public sealed class DriveController : MonoBehaviour
                 float recovery = countersteering ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(.08f,.32f,Mathf.Abs(slipAngle)))
                     : Mathf.SmoothStep(0,1,Mathf.InverseLerp(.43f,.89f,Mathf.Abs(slipAngle))) * .65f;
                 float desiredRate = travelRate + Mathf.Clamp(slipAngle*(countersteering ? 3.4f : 1.8f),-2f,2f);
-                float authority = recovery * Mathf.Lerp(1,countersteering ? .55f : .10f,handbrake) * Mathf.Clamp01(driftAssist);
-                if (!countersteering) authority *= Mathf.Lerp(1,.80f,powerSlip);
+                float authority = recovery * Mathf.Clamp01(driftAssist);
+                if (countersteering)
+                    authority *= Mathf.Lerp(1,.55f,handbrake) * Mathf.Lerp(1,.75f,rearGripRecovery);
+                else
+                    authority *= Mathf.Lerp(1,.10f,handbrake) * autoRecovery * Mathf.Lerp(1,.80f,powerSlip);
                 yawAccel = Mathf.Lerp(yawAccel,(desiredRate-yawRate)*11,authority);
             }
             float yawLimit = Mathf.Lerp(2.4f,3.0f,Mathf.Max(handbrake,powerSlip));
@@ -515,6 +538,7 @@ public sealed class DriveController : MonoBehaviour
         }
     }
 }
+
 
 
 
