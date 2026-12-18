@@ -100,15 +100,15 @@ public sealed class DriveController : MonoBehaviour
         float previousLongitudinal = longitudinal;
         float entrySpeed = velocity.magnitude;
         float entrySlip = entrySpeed > .1f ? Mathf.Atan2(Vector3.Dot(velocity,right),longitudinal) : 0;
-        bool driftEntry = drift && brake < .01f && entrySpeed > 4 && longitudinal > 2;
-        if (driftEntry && Mathf.Abs(steering) > .12f && (driftGrip < .08f || Mathf.Abs(entrySlip) < .12f))
+        bool driftEntry = drift && entrySpeed > 4 && longitudinal > 2;
+        if (driftEntry && Mathf.Abs(steering) > .12f && (driftDirection == 0 || Mathf.Abs(entrySlip) < .12f))
             driftDirection = Mathf.Sign(steering);
         bool counterSteering = driftDirection * steering < -.12f;
         // Hold a little rear slip after releasing the lever. Neutral steering
         // and countersteering still allow the driver to unwind the drift.
-        float driftGoal = driftEntry && driftDirection != 0 && Mathf.Abs(steer) > .1f ? 1 : 0;
-        float release = brake > .01f || entrySpeed < 4 ? 5f : counterSteering ? 2.5f : Mathf.Abs(steer) < .1f ? 1.9f : 1.35f;
-        driftGrip = Mathf.MoveTowards(driftGrip,driftGoal,dt*(driftGoal > driftGrip ? 6 : release));
+        float driftGoal = driftEntry && driftDirection * steer > .1f ? 1 : 0;
+        float release = entrySpeed < 4 ? 5f : counterSteering ? 3.8f : Mathf.Abs(steer) < .1f ? 2.8f : 1.45f;
+        driftGrip = Mathf.MoveTowards(driftGrip,driftGoal,dt*(driftGoal > driftGrip ? 9 : release));
         if (driftGrip < .001f && !driftEntry) driftDirection = 0;
         shiftTime = Mathf.Max(0, shiftTime - dt);
         float wheelRpm = Mathf.Max(0, longitudinal) / (2 * Mathf.PI * .34f) * 60;
@@ -119,7 +119,7 @@ public sealed class DriveController : MonoBehaviour
             else if (gearRpm < 3000 && gear > 1) { gear--; shiftTime = .18f; }
         }
         rpm = Mathf.MoveTowards(rpm, Mathf.Clamp(wheelRpm * Ratios[gear - 1] * 6.8f, 900, 7000), 16000 * dt);
-        if (throttle > 0)
+        if (throttle > 0 && brake < .01f)
         {
             reverseTime = 0;
             // Strong low-RPM torque, tapering smoothly toward the top of the rev range.
@@ -137,7 +137,7 @@ public sealed class DriveController : MonoBehaviour
             }
             else
             {
-                reverseTime += dt;
+                reverseTime = throttle > 0 ? 0 : reverseTime + dt;
                 longitudinal = Mathf.MoveTowards(longitudinal, reverseTime >= .65f ? -maxSpeed * .35f : 0,
                     (reverseTime >= .65f ? 9 : brakeStrength) * pedal * dt);
             }
@@ -214,15 +214,17 @@ public sealed class DriveController : MonoBehaviour
             // Cornering assist for the very tight touge hairpins. Add only
             // lateral acceleration, perpendicular to the direction of travel,
             // so the path curves into the turn without snapping or boosting speed.
-            if (forwardTravel && speed > 4 && driftGrip > .01f && driftDirection != 0 && brake < .01f)
+            if (forwardTravel && speed > 4 && driftGrip > .01f && driftDirection != 0)
             {
                 Vector3 travel = velocity / speed;
                 Vector3 towardTurn = Vector3.Cross(Vector3.up,travel) * driftDirection;
-                float targetRate = Mathf.Min(Mathf.Min(speed/11.5f,1.5f),24f/speed);
-                float steerAuthority = counterSteering ? .50f : Mathf.Lerp(.55f,1,Mathf.Abs(steering));
+                // Match the tighter 9.5 m switchbacks at sensible entry speeds,
+                // with a bounded arcade grip budget at higher speeds.
+                float targetRate = Mathf.Min(Mathf.Min(speed/9.5f,1.95f),34f/speed);
+                float steerAuthority = counterSteering ? .12f : Mathf.Lerp(.12f,1,Mathf.Abs(steering));
                 float gripAssist = driftGrip * steerAuthority * Mathf.Clamp01(driftAssist);
                 float missing = Mathf.Max(0,targetRate*speed-Vector3.Dot(force,towardTurn));
-                force += towardTurn * Mathf.Min(missing,20f) * gripAssist;
+                force += towardTurn * Mathf.Min(missing,32f) * gripAssist;
             }
             float slowYaw = f / 2.20f * Mathf.Tan(steerAngle) * (1 + .55f*handbrake);
             float recovery = Mathf.Clamp01((Mathf.Abs(slipAngle)-.12f)*2.8f);
@@ -235,12 +237,12 @@ public sealed class DriveController : MonoBehaviour
             {
                 float slipLimit = Mathf.Lerp(.42f,.60f,Mathf.InverseLerp(6,24,speed));
                 float targetSlip = -steering * slipLimit * handbrake;
-                if (counterSteering && driftGrip > .05f) targetSlip = 0;
+                if (counterSteering) targetSlip = 0;
                 else if (!drift && driftGrip > .01f && Mathf.Abs(steering) > .1f)
                     targetSlip = -driftDirection * slipLimit * Mathf.Max(handbrake,driftGrip*.70f);
                 float travelYawRate = (f*Vector3.Dot(force,right)-lateral*Vector3.Dot(force,forward))
                     / Mathf.Max(speed*speed,9);
-                float desiredRate = travelYawRate + Mathf.Clamp((slipAngle-targetSlip)*4,-1.65f,1.65f);
+                float desiredRate = travelYawRate + Mathf.Clamp((slipAngle-targetSlip)*(counterSteering ? 6f : 4f),-2.1f,2.1f);
                 float control = Mathf.Max(Mathf.Max(handbrake,driftGrip*.80f),slide*.45f) * Mathf.Clamp01(driftAssist);
                 yawAccel = Mathf.Lerp(yawAccel,(desiredRate-yawRate)*9,control);
             }
@@ -255,6 +257,13 @@ public sealed class DriveController : MonoBehaviour
                 float scrub = Vector3.Dot(force,travel);
                 float retain = Mathf.Max(Mathf.Max(handbrake*.85f,driftGrip*.80f),slide*.55f);
                 if (scrub < 0) force -= travel * scrub * retain;
+            }
+            // Gentle scrub above 68 km/h during sustained drifting only.
+            // Applied after momentum retention so fast entries can tighten.
+            if (forwardTravel && speed > 19f && !counterSteering && driftGrip > .01f && brake < .01f)
+            {
+                float overspeed = Mathf.SmoothStep(0,1,Mathf.InverseLerp(19,27,speed));
+                force -= velocity / speed * (3.2f * overspeed * driftGrip * Mathf.Abs(steering));
             }
             velocity += (force*dynamic + forward*lowSpeedDrive*(1-dynamic) + forward*grade)*sub;
             // The dynamic tire solver fades at low speed. Supply static lateral
@@ -426,3 +435,4 @@ public sealed class DriveController : MonoBehaviour
         }
     }
 }
+

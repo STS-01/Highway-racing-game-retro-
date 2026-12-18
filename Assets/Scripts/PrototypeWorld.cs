@@ -907,6 +907,11 @@ public sealed class PrototypeWorld : MonoBehaviour
         body.SetParent(car.transform, false); drive.bodyVisual = body;
         var visual = car.AddComponent<CarPresentation>();
         visual.drive = drive; visual.Build(body);
+        // The generated driving camera replaces the scene template camera.
+        foreach (var existing in FindObjectsByType<Camera>(FindObjectsSortMode.None))
+            existing.enabled = false;
+        foreach (var listener in FindObjectsByType<AudioListener>(FindObjectsSortMode.None))
+            listener.enabled = false;
         var camGo = new GameObject("Driving camera");
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 75; camGo.AddComponent<AudioListener>();
@@ -928,6 +933,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (cam) { cam.clearFlags = CameraClearFlags.Skybox; cam.backgroundColor = new Color(.035f,.045f,.08f); }
     }
 }
+
 
 
 
