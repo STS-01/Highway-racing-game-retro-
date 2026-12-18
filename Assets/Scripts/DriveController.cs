@@ -89,10 +89,52 @@ public sealed class DriveController : MonoBehaviour
         IsDrifting = (eligible || (Speed > 2.5f && powerSlip > .35f)) && angle >= (IsDrifting ? DriftExit : DriftEnter);
     }
 
+#if UNITY_EDITOR
+    // The editor-only runner supplies inputs to the same two solvers used by
+    // keyboard play. It does not replace steering, tire or collision code.
+    public struct DiagnosticInput
+    {
+        public float throttle, brake, steer;
+        public bool handbrake;
+        public DiagnosticInput(float throttle, float brake, float steer, bool handbrake = false)
+        {
+            this.throttle = throttle; this.brake = brake;
+            this.steer = steer; this.handbrake = handbrake;
+        }
+    }
+    public System.Func<DiagnosticInput> DiagnosticControls;
+    public System.Action<float, bool> DiagnosticAfterStep;
+    bool diagnosticRailContact;
+    public void DiagnosticReset(Vector3 position, Quaternion rotation, bool arcade, float speed = 0)
+    {
+        controller.enabled = false;
+        transform.SetPositionAndRotation(position,rotation);
+        controller.enabled = true;
+        Physics.SyncTransforms();
+        velocity = rotation * Vector3.forward * speed;
+        vertical = yawRate = steering = handbrake = pedal = reverseTime = 0;
+        rearSlide = rearWheelSpin = loadTransfer = powerSlip = rearGripRecovery = 0;
+        arcadeDrift = arcadeDirection = arcadeEntryWindow = arcadeTravelRate = modeSwitchNotice = 0;
+        Understeer = Oversteer = FrontSlipDegrees = RearSlipDegrees = 0;
+        ActiveFrontTorqueShare = frontTorqueShare;
+        ArcadeMode = arcade; IsDrifting = false;
+        gear = 1; rpm = 900; shiftTime = 0;
+        wallNormal = Vector3.zero; hitGuardrail = false;
+        groundNormal = Vector3.up;
+        bodySpring = springVelocity = Vector3.zero;
+        lateralAcceleration = longitudinalAcceleration = heave = 0;
+        slopeRotation = Quaternion.identity;
+    }
+#endif
+
     void Update()
     {
         modeSwitchNotice = Mathf.Max(0,modeSwitchNotice-Time.deltaTime);
+#if UNITY_EDITOR
+        if (DiagnosticControls == null && Input.GetKeyDown(KeyCode.P)) ToggleDrivingMode();
+#else
         if (Input.GetKeyDown(KeyCode.P)) ToggleDrivingMode();
+#endif
         float throttle = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f;
         float brake = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f;
         float steer = (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1 : 0)
@@ -104,8 +146,25 @@ public sealed class DriveController : MonoBehaviour
         float dt = frame / steps;
         for (int i = 0; i < steps; i++)
         {
+#if UNITY_EDITOR
+            if (DiagnosticControls != null)
+            {
+                var scripted = DiagnosticControls();
+                throttle = scripted.throttle; brake = scripted.brake;
+                steer = scripted.steer; handbrakePressed = scripted.handbrake;
+                diagnosticRailContact = false;
+            }
+#endif
             if (ArcadeMode) SimulateArcade(dt,throttle,brake,steer,handbrakePressed);
             else Simulate(dt, throttle, brake, steer, handbrakePressed);
+#if UNITY_EDITOR
+            if (DiagnosticAfterStep != null)
+            {
+                UpdateDriftState();
+                DiagnosticAfterStep(dt,diagnosticRailContact);
+                if (DiagnosticControls == null) break;
+            }
+#endif
         }
         UpdateDriftState();
     }
@@ -615,6 +674,9 @@ public sealed class DriveController : MonoBehaviour
             if (Mathf.Abs(normal.y) > .85f) continue;
             normal = RailContactNormal(rail,transform.TransformPoint(FootCenter),normal);
             if (normal.sqrMagnitude < .5f) continue;
+#if UNITY_EDITOR
+            diagnosticRailContact = true;
+#endif
             controller.Move(normal * (Mathf.Min(depth,.4f) + .015f));
             float into = Vector3.Dot(velocity,normal);
             if (into < 0) velocity -= normal * into;
@@ -643,6 +705,9 @@ public sealed class DriveController : MonoBehaviour
             nearest = h.distance; normal = n;
         }
         if (normal == Vector3.zero) return movement;
+#if UNITY_EDITOR
+        diagnosticRailContact = true;
+#endif
         float allowed = Mathf.Clamp(nearest - .02f,0,distance);
         Vector3 remainder = Vector3.ProjectOnPlane(direction * (distance-allowed),normal);
         float into = Vector3.Dot(velocity,normal);
@@ -711,6 +776,9 @@ public sealed class DriveController : MonoBehaviour
     {
         if (Mathf.Abs(hit.normal.y) > .65f) return;
         bool rail = IsRail(hit.collider);
+#if UNITY_EDITOR
+        if (rail) diagnosticRailContact = true;
+#endif
         Vector3 normal = rail ? RailContactNormal(hit.collider,hit.point,hit.normal)
             : Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
         if (normal.sqrMagnitude < .5f) return;
