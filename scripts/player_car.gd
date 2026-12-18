@@ -5,7 +5,10 @@ extends CharacterBody3D
 @export var acceleration := 4.5
 @export var reverse_acceleration := 9.0
 @export var max_speed := 130.0 / 3.6
-@export var brake_strength := 28.0
+@export var brake_strength := 5.5
+@export var brake_apply_rate := 3.0
+var brake_pedal := 0.0
+var reverse_hold := 0.0
 @export var rolling_drag := 0.85
 @export var max_steering_angle := 0.82
 @export var steering_response := 15.0
@@ -86,17 +89,30 @@ func _physics_process(delta: float) -> void:
     var longitudinal_speed := -local_velocity.z
 
     _update_transmission(maxf(longitudinal_speed, 0.0), delta)
+    # Keyboard brakes are ramped to approximate progressive pedal pressure.
+    brake_pedal = move_toward(brake_pedal, brake, brake_apply_rate * delta if brake > brake_pedal else 6.0 * delta)
     if throttle > 0.0:
-        var drive_scale: float = [1.0, 0.86, 0.73, 0.62, 0.53, 0.46][current_gear - 1]
-        var torque := 0.82 + 0.22 * sin(clampf((engine_rpm - 900.0) / 5600.0, 0.0, 1.0) * PI)
-        var shift_power := 0.20 if shift_remaining > 0.0 else 1.0
-        local_velocity.z -= acceleration * drive_scale * torque * shift_power * throttle * delta
-    elif brake > 0.0:
-        if longitudinal_speed > 1.0:
-            local_velocity.z += brake_strength * brake * delta
+        reverse_hold = 0.0
+        if longitudinal_speed < -0.1:
+            local_velocity.z = move_toward(local_velocity.z, 0.0, brake_strength * throttle * delta)
         else:
-            local_velocity.z = move_toward(local_velocity.z, max_speed * 0.35, reverse_acceleration * brake * delta)
+            var drive_scale: float = [1.0, 0.86, 0.73, 0.62, 0.53, 0.46][current_gear - 1]
+            var torque := 0.82 + 0.22 * sin(clampf((engine_rpm - 900.0) / 5600.0, 0.0, 1.0) * PI)
+            var shift_power := 0.20 if shift_remaining > 0.0 else 1.0
+            local_velocity.z -= acceleration * drive_scale * torque * shift_power * throttle * delta
+    elif brake > 0.0:
+        if longitudinal_speed > 0.15:
+            reverse_hold = 0.0
+            local_velocity.z = move_toward(local_velocity.z, 0.0, brake_strength * brake_pedal * delta)
+        else:
+            # Holding brake at a stop engages reverse after a short delay.
+            reverse_hold += delta
+            if reverse_hold >= 0.65:
+                local_velocity.z = move_toward(local_velocity.z, max_speed * 0.35, reverse_acceleration * brake_pedal * delta)
+            else:
+                local_velocity.z = move_toward(local_velocity.z, 0.0, brake_strength * brake_pedal * delta)
     else:
+        reverse_hold = 0.0
         local_velocity.z = move_toward(local_velocity.z, 0.0, rolling_drag * delta)
 
     local_velocity.z = move_toward(local_velocity.z, 0.0, handbrake_deceleration * handbrake_amount * delta)
@@ -108,7 +124,10 @@ func _physics_process(delta: float) -> void:
     var speed := absf(longitudinal_speed)
     var wheel_angle := steering_input * max_steering_angle
     var requested_yaw := -longitudinal_speed / 2.44 * tan(wheel_angle)
-    var yaw_limit := max_lateral_acceleration / maxf(speed, 1.0) * 1.50
+    # Approximate the tire friction circle while braking in a corner.
+    var brake_utilization := clampf(brake_strength * brake_pedal / 9.0, 0.0, 0.9)
+    var lateral_available := max_lateral_acceleration * sqrt(1.0 - brake_utilization * brake_utilization)
+    var yaw_limit := lateral_available / maxf(speed, 1.0) * 1.50
     # The rear brake reduces grip and allows extra rotation while steering.
     requested_yaw *= 1.0 + 0.90 * handbrake_amount
     yaw_limit *= 1.0 + 0.65 * handbrake_amount
@@ -120,7 +139,7 @@ func _physics_process(delta: float) -> void:
     # At speed, tire grip can saturate during a sharp turn. Keep more
     # recovery at low speed so parking and gentle turns remain stable.
     var speed_grip := lerpf(18.0, normal_lateral_grip, smoothstep(5.0, 20.0, speed))
-    var lateral_grip := lerpf(minf(speed_grip, max_lateral_acceleration), handbrake_grip, handbrake_amount)
+    var lateral_grip := lerpf(minf(speed_grip, lateral_available), handbrake_grip, handbrake_amount)
     var slip_recovery := clampf(absf(new_local_velocity.x) / maxf(speed, 1.0) - 0.50, 0.0, 1.0) * 12.0
     new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, (lateral_grip + slip_recovery * (1.0 - 0.75 * handbrake_amount)) * delta)
 
