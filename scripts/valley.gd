@@ -3,11 +3,12 @@ extends Node3D
 const TILE := 64
 const GRID := 16
 const BUCKET := 32
-const REACH := 280.0
+const REACH := 440.0
 var route: Array[Vector3] = []
 var buckets: Dictionary = {}
 var hills := FastNoiseLite.new()
 var detail := FastNoiseLite.new()
+var ridges := FastNoiseLite.new()
 var surface := ShaderMaterial.new()
 
 func build(points: Array[Vector3]) -> void:
@@ -18,6 +19,10 @@ func build(points: Array[Vector3]) -> void:
     detail.seed = 721
     detail.frequency = 0.018
     detail.fractal_octaves = 3
+    ridges.seed = 917
+    ridges.frequency = 0.0018
+    ridges.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+    ridges.fractal_octaves = 4
     var shader := Shader.new()
     shader.code = """
 shader_type spatial;
@@ -49,8 +54,8 @@ void fragment() {
     for i in range(0, route.size(), 8):
         var p := route[i]
         var cell := Vector2i(floori(p.x / TILE), floori(p.z / TILE))
-        for dx in range(-5, 6):
-            for dz in range(-5, 6):
+        for dx in range(-8, 9):
+            for dz in range(-8, 9):
                 var key := cell + Vector2i(dx, dz)
                 var center := Vector2((key.x + 0.5) * TILE, (key.y + 0.5) * TILE)
                 if center.distance_to(Vector2(p.x, p.z)) < REACH:
@@ -95,13 +100,15 @@ func _road_info(x: float, z: float) -> Vector2:
     return Vector2(sqrt(best), weighted_y / maxf(weights, 1e-20))
 
 func height_at(x: float, z: float) -> float:
-    var natural := 13.0 + 48.0 * hills.get_noise_2d(x, z) + 13.0 * absf(detail.get_noise_2d(x, z))
+    var natural := 24.0 + 75.0 * hills.get_noise_2d(x, z)
+    natural += 42.0 * maxf(0.0, ridges.get_noise_2d(x, z))
+    natural += 18.0 * absf(detail.get_noise_2d(x, z))
     var info := _road_info(x, z)
     if is_inf(info.x):
         return natural
     var d := info.x
     # A low shoulder rises into a wooded ridge between adjacent road sections.
-    var bank := 10.0 * smoothstep(5.0, 23.0, d)
+    var bank := 13.0 * smoothstep(5.0, 25.0, d)
     bank += 5.0 * detail.get_noise_2d(x, z) * smoothstep(7.0, 24.0, d)
     var carved := info.y - 0.65 + bank
     return lerpf(carved, natural, smoothstep(32.0, 85.0, d))
@@ -166,7 +173,8 @@ func _build_forest(tiles: Dictionary) -> void:
     var transforms: Array[Transform3D] = []
     for key in tiles:
         var origin := Vector2(key.x * TILE, key.y * TILE)
-        for n in range(36):
+        var nearby := _road_info(origin.x + TILE * 0.5, origin.y + TILE * 0.5).x < 140.0
+        for n in range(36 if nearby else 9):
             var x := origin.x + rng.randf_range(0.0, TILE)
             var z := origin.y + rng.randf_range(0.0, TILE)
             var info := _road_info(x, z)

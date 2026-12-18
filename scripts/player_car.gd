@@ -16,6 +16,8 @@ var reverse_hold := 0.0
 @export var handbrake_grip := 2.2
 @export var handbrake_deceleration := 4.5
 var handbrake_amount := 0.0
+## Positive yaw rate means turning right in the car's frame.
+var yaw_rate_state := 0.0
 # Six forward ratios with an automatic shift schedule. Reverse uses the brake
 # pedal at a stop and has its own speed limit.
 const GEAR_RATIOS := [3.60, 2.35, 1.72, 1.34, 1.08, 0.88]
@@ -27,8 +29,6 @@ var current_gear := 1
 var engine_rpm := 900.0
 var shift_remaining := 0.0
 @export var max_lateral_acceleration := 13.5
-@export var normal_lateral_grip := 10.0
-@export var max_slip_degrees := 32.0
 @export var gravity := 24.0
 
 const EXTERIOR_LAYER := 2
@@ -118,46 +118,19 @@ func _physics_process(delta: float) -> void:
 
     local_velocity.z = move_toward(local_velocity.z, 0.0, handbrake_deceleration * handbrake_amount * delta)
     longitudinal_speed = -local_velocity.z
-    # A bicycle model gives useful steering at low speed. At speed, limit
-    # yaw to what the tires can approximately support.
     steering_input = move_toward(steering_input, steer, steering_response * delta)
     var world_momentum := old_basis * local_velocity
     var speed := absf(longitudinal_speed)
     var steering_limit := lerpf(max_steering_angle, high_speed_steering_angle, smoothstep(8.0, 33.0, speed))
     var wheel_angle := steering_input * steering_limit
-    var requested_yaw := -longitudinal_speed / 2.44 * tan(wheel_angle)
-    # Approximate the tire friction circle while braking in a corner.
-    var brake_utilization := clampf(brake_strength * brake_pedal / 9.0, 0.0, 0.9)
-    var lateral_available := max_lateral_acceleration * sqrt(1.0 - brake_utilization * brake_utilization)
-    var yaw_limit := lateral_available / maxf(speed, 1.0)
-    # The rear brake reduces grip and allows extra rotation while steering.
-    requested_yaw *= 1.0 + 0.90 * handbrake_amount
-    yaw_limit *= 1.0 + 0.65 * handbrake_amount
-    var yaw_rate := clampf(requested_yaw, -yaw_limit, yaw_limit)
-    rotation.y += yaw_rate * delta
-
-    var new_local_velocity := global_transform.basis.inverse() * world_momentum
-
-    # At speed, tire grip can saturate during a sharp turn. Keep more
-    # recovery at low speed so parking and gentle turns remain stable.
-    var speed_grip := lerpf(18.0, normal_lateral_grip, smoothstep(5.0, 20.0, speed))
-    var lateral_grip := lerpf(minf(speed_grip, lateral_available), handbrake_grip, handbrake_amount)
-    var slip_recovery := clampf(absf(new_local_velocity.x) / maxf(speed, 1.0) - 0.50, 0.0, 1.0) * 12.0
-    new_local_velocity.x = move_toward(new_local_velocity.x, 0.0, (lateral_grip + slip_recovery * (1.0 - 0.75 * handbrake_amount)) * delta)
-
-    # Limit extreme sideways motion in this arcade handling model.
-    var slip_limit := absf(new_local_velocity.z) * tan(deg_to_rad(lerpf(max_slip_degrees, 50.0, handbrake_amount)))
-    var momentum_before_limit := new_local_velocity.length()
-    new_local_velocity.x = clampf(new_local_velocity.x, -slip_limit, slip_limit)
-    if new_local_velocity.length_squared() > 0.0001:
-        new_local_velocity = new_local_velocity.normalized() * momentum_before_limit
+    var updated_world_velocity := _integrate_tires(world_momentum, wheel_angle, brake_pedal, delta)
+    var new_local_velocity := global_transform.basis.inverse() * updated_world_velocity
 
     current_drift_angle = rad_to_deg(atan2(
         new_local_velocity.x,
         maxf(absf(new_local_velocity.z), 0.1)
     ))
 
-    var updated_world_velocity := global_transform.basis * new_local_velocity
     # Cap total horizontal speed, including drift.
     var horizontal_speed := Vector2(updated_world_velocity.x, updated_world_velocity.z).length()
     if horizontal_speed > max_speed:
@@ -173,6 +146,8 @@ func _physics_process(delta: float) -> void:
     var incoming_velocity := velocity
     move_and_slide()
     _apply_guardrail_friction(incoming_velocity, delta)
+    if is_on_wall():
+        yaw_rate_state *= exp(-8.0 * delta)
     _align_to_floor(delta)
 
     if not cameras.is_empty():
@@ -191,6 +166,42 @@ func _physics_process(delta: float) -> void:
 
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
+
+func _integrate_tires(world_velocity: Vector3, steer_angle: float, brake: float, delta: float) -> Vector3:
+    # Integrate front/rear lateral forces and yaw inertia in short steps.
+    # The world velocity survives a change in heading, producing real sideslip.
+    const FRONT_ARM := 1.10
+    const REAR_ARM := 1.34
+    const YAW_INERTIA_PER_MASS := 1.65
+    var dt := delta / 4.0
+    var grip_scale := maxf(max_lateral_acceleration / 13.5, 0.01)
+    for step in range(4):
+        var basis_now := global_transform.basis
+        var local := basis_now.inverse() * world_velocity
+        var forward := -local.z
+        var speed := Vector2(local.x, local.z).length()
+        var dynamic := smoothstep(3.0, 8.0, speed) * smoothstep(-5.0, -1.0, forward)
+        var safe_forward := maxf(absf(forward), 3.0)
+        var front_slip := steer_angle - atan2(local.x + FRONT_ARM * yaw_rate_state, safe_forward)
+        var rear_slip := -atan2(local.x - REAR_ARM * yaw_rate_state, safe_forward)
+        var brake_grip := sqrt(1.0 - pow(clampf(brake_strength * brake / 13.5, 0.0, 0.9), 2.0))
+        var front_cap := 7.4 * grip_scale * brake_grip
+        var rear_cap := lerpf(6.1 * grip_scale * brake_grip, maxf(handbrake_grip, 0.1), handbrake_amount)
+        var rear_stiffness := lerpf(62.0, 18.0, handbrake_amount)
+        var front_force := front_cap * tanh(55.0 * front_slip / front_cap)
+        var rear_force := rear_cap * tanh(rear_stiffness * rear_slip / maxf(rear_cap, 0.1))
+        var front_lateral := front_force * cos(steer_angle)
+        var yaw_accel := (FRONT_ARM * front_lateral - REAR_ARM * rear_force) / YAW_INERTIA_PER_MASS
+        var low_speed_yaw := forward / 2.44 * tan(steer_angle)
+        yaw_rate_state += (dynamic * yaw_accel + (1.0 - dynamic) * (low_speed_yaw - yaw_rate_state) * 12.0) * dt
+        yaw_rate_state = clampf(yaw_rate_state, -3.2, 3.2)
+        var force := Vector3(front_lateral + rear_force, 0.0, front_force * sin(steer_angle))
+        world_velocity += basis_now * force * (dt * dynamic)
+        var turn := yaw_rate_state * dt
+        # At parking speeds use a kinematic approximation for stability.
+        world_velocity = world_velocity.rotated(Vector3.UP, -turn * (1.0 - dynamic))
+        rotation.y -= turn
+    return world_velocity
 
 func _update_transmission(forward_speed: float, delta: float) -> void:
     shift_remaining = maxf(0.0, shift_remaining - delta)
