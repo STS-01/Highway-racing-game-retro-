@@ -29,7 +29,6 @@ var current_gear := 1
 var engine_rpm := 900.0
 var shift_remaining := 0.0
 @export var max_lateral_acceleration := 13.5
-@export_range(0.4, 1.0) var sliding_grip_ratio := 0.58
 @export var gravity := 24.0
 
 const EXTERIOR_LAYER := 2
@@ -89,7 +88,6 @@ func _physics_process(delta: float) -> void:
     var speed_before := Vector2(velocity.x, velocity.z).length()
     var local_velocity := old_basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
     var longitudinal_speed := -local_velocity.z
-    var drive_request := 0.0
 
     _update_transmission(maxf(longitudinal_speed, 0.0), delta)
     # Keyboard brakes are ramped to approximate progressive pedal pressure.
@@ -102,8 +100,7 @@ func _physics_process(delta: float) -> void:
             var drive_scale: float = [1.0, 0.86, 0.73, 0.62, 0.53, 0.46][current_gear - 1]
             var torque := 0.82 + 0.22 * sin(clampf((engine_rpm - 900.0) / 5600.0, 0.0, 1.0) * PI)
             var shift_power := 0.20 if shift_remaining > 0.0 else 1.0
-            # Apply engine force at the rear axle inside the tire integration.
-            drive_request = acceleration * drive_scale * torque * shift_power * throttle
+            local_velocity.z -= acceleration * drive_scale * torque * shift_power * throttle * delta
     elif brake > 0.0:
         if longitudinal_speed > 0.15:
             reverse_hold = 0.0
@@ -117,8 +114,7 @@ func _physics_process(delta: float) -> void:
                 local_velocity.z = move_toward(local_velocity.z, 0.0, brake_strength * brake_pedal * delta)
     else:
         reverse_hold = 0.0
-        # Rolling resistance opposes travel, including sideways travel.
-        local_velocity = local_velocity.move_toward(Vector3.ZERO, rolling_drag * delta)
+        local_velocity.z = move_toward(local_velocity.z, 0.0, rolling_drag * delta)
 
     local_velocity.z = move_toward(local_velocity.z, 0.0, handbrake_deceleration * handbrake_amount * delta)
     longitudinal_speed = -local_velocity.z
@@ -127,7 +123,7 @@ func _physics_process(delta: float) -> void:
     var speed := absf(longitudinal_speed)
     var steering_limit := lerpf(max_steering_angle, high_speed_steering_angle, smoothstep(8.0, 33.0, speed))
     var wheel_angle := steering_input * steering_limit
-    var updated_world_velocity := _integrate_tires(world_momentum, wheel_angle, brake_pedal, drive_request, delta)
+    var updated_world_velocity := _integrate_tires(world_momentum, wheel_angle, brake_pedal, delta)
     var new_local_velocity := global_transform.basis.inverse() * updated_world_velocity
 
     current_drift_angle = rad_to_deg(atan2(
@@ -171,7 +167,7 @@ func _physics_process(delta: float) -> void:
     if Input.is_action_just_pressed("camera_next"):
         _cycle_camera()
 
-func _integrate_tires(world_velocity: Vector3, steer_angle: float, brake: float, drive_request: float, delta: float) -> Vector3:
+func _integrate_tires(world_velocity: Vector3, steer_angle: float, brake: float, delta: float) -> Vector3:
     # Integrate front/rear lateral forces and yaw inertia in short steps.
     # The world velocity survives a change in heading, producing real sideslip.
     const FRONT_ARM := 1.10
@@ -184,21 +180,13 @@ func _integrate_tires(world_velocity: Vector3, steer_angle: float, brake: float,
         var local := basis_now.inverse() * world_velocity
         var forward := -local.z
         var speed := Vector2(local.x, local.z).length()
-        # Keep sliding momentum even below the usual low-speed transition.
-        var sliding := smoothstep(0.45, 2.5, absf(local.x)) * smoothstep(1.5, 4.0, speed)
-        var dynamic := maxf(smoothstep(3.0, 8.0, speed), sliding) * smoothstep(-5.0, -1.0, forward)
+        var dynamic := smoothstep(3.0, 8.0, speed) * smoothstep(-5.0, -1.0, forward)
         var safe_forward := maxf(absf(forward), 3.0)
         var front_slip := steer_angle - atan2(local.x + FRONT_ARM * yaw_rate_state, safe_forward)
         var rear_slip := -atan2(local.x - REAR_ARM * yaw_rate_state, safe_forward)
         var brake_grip := sqrt(1.0 - pow(clampf(brake_strength * brake / 13.5, 0.0, 0.9), 2.0))
-        # Sliding tires retain some grip and recover it as slip decreases.
-        var front_slide := lerpf(1.0, sliding_grip_ratio, smoothstep(0.06, 0.38, absf(front_slip)))
-        var rear_slide := lerpf(1.0, sliding_grip_ratio, smoothstep(0.06, 0.38, absf(rear_slip)))
-        var front_cap := 7.4 * grip_scale * brake_grip * front_slide
-        var rear_budget := maxf(lerpf(6.1 * grip_scale * brake_grip * rear_slide, maxf(handbrake_grip, 0.1), handbrake_amount), 0.1)
-        # Rear drive and cornering share the available tire grip.
-        var rear_drive := minf(maxf(drive_request, 0.0), rear_budget * 0.95)
-        var rear_cap := rear_budget * sqrt(1.0 - pow(rear_drive / rear_budget, 2.0))
+        var front_cap := 7.4 * grip_scale * brake_grip
+        var rear_cap := lerpf(6.1 * grip_scale * brake_grip, maxf(handbrake_grip, 0.1), handbrake_amount)
         var rear_stiffness := lerpf(62.0, 18.0, handbrake_amount)
         var front_force := front_cap * tanh(55.0 * front_slip / front_cap)
         var rear_force := rear_cap * tanh(rear_stiffness * rear_slip / maxf(rear_cap, 0.1))
@@ -209,7 +197,6 @@ func _integrate_tires(world_velocity: Vector3, steer_angle: float, brake: float,
         yaw_rate_state = clampf(yaw_rate_state, -3.2, 3.2)
         var force := Vector3(front_lateral + rear_force, 0.0, front_force * sin(steer_angle))
         world_velocity += basis_now * force * (dt * dynamic)
-        world_velocity += basis_now * Vector3(0.0, 0.0, -rear_drive) * dt
         var turn := yaw_rate_state * dt
         # At parking speeds use a kinematic approximation for stability.
         world_velocity = world_velocity.rotated(Vector3.UP, -turn * (1.0 - dynamic))
