@@ -4,8 +4,8 @@ using UnityEngine;
 public sealed class DriveController : MonoBehaviour
 {
     public float maxSpeed = 130f / 3.6f;
-    public float acceleration = 4.5f, brakeStrength = 5.5f;
-    public float handbrakeGrip = 2.2f, handbrakeDeceleration = 4.5f;
+    public float acceleration = 7.5f, brakeStrength = 5.5f;
+    public float handbrakeGrip = .7f, handbrakeDeceleration = .35f;
     public float steeringResponse = 15f;
     public Transform bodyVisual;
     public Camera followCamera;
@@ -24,6 +24,7 @@ public sealed class DriveController : MonoBehaviour
         (collider.gameObject == sphereObject || collider.transform == transform || collider.transform.IsChildOf(transform));
     const float SphereRadius = .65f;
     Rigidbody sphereBody;
+    PhysicsMaterial sphereMaterial;
     GameObject sphereObject;
     Quaternion previousHeading, physicsHeading;
     float lastFixedTime;
@@ -63,11 +64,24 @@ public sealed class DriveController : MonoBehaviour
         sphereObject.transform.position = transform.position + Vector3.up * SphereRadius;
         var shape = sphereObject.AddComponent<SphereCollider>();
         shape.radius = SphereRadius;
+        if (!sphereMaterial)
+        {
+            sphereMaterial = new PhysicsMaterial("Vehicle sphere sliding")
+            {
+                dynamicFriction = 0, staticFriction = 0, bounciness = 0,
+                frictionCombine = PhysicsMaterialCombine.Minimum,
+                bounceCombine = PhysicsMaterialCombine.Minimum
+            };
+        }
+        shape.sharedMaterial = sphereMaterial;
         sphereBody = sphereObject.AddComponent<Rigidbody>();
         sphereBody.mass = 1200;
         sphereBody.interpolation = RigidbodyInterpolation.Interpolate;
         sphereBody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
         sphereBody.maxAngularVelocity = 100;
+        sphereBody.useGravity = false;
+        sphereBody.linearDamping = 0;
+        sphereBody.angularDamping = 0;
         sphereBody.linearVelocity = velocity;
         previousHeading = physicsHeading = transform.rotation;
         lastFixedTime = Time.fixedTime;
@@ -93,6 +107,7 @@ public sealed class DriveController : MonoBehaviour
     void OnDestroy()
     {
         if (sphereObject) Destroy(sphereObject);
+        if (sphereMaterial) Destroy(sphereMaterial);
     }
 
     void UpdateDriftState()
@@ -145,6 +160,11 @@ public sealed class DriveController : MonoBehaviour
         physicsHeading = transform.rotation;
         lastFixedTime = Time.fixedTime;
         sphereBody.linearVelocity = new Vector3(velocity.x, verticalVelocity, velocity.z);
+        // Gravity acts through the contact normal, so downhill acceleration is
+        // retained by the physics solver. Tire grip is handled by Simulate.
+        sphereBody.AddForce(Vector3.down * 24f, ForceMode.Acceleration);
+        // The frictionless collider rolls visually without adding contact drag.
+        sphereBody.angularVelocity = Vector3.Cross(Vector3.up, velocity) / SphereRadius;
         UpdateDriftState();
     }
 
@@ -191,7 +211,7 @@ public sealed class DriveController : MonoBehaviour
         longitudinal = Mathf.MoveTowards(longitudinal, 0, handbrakeDeceleration * handbrake * dt);
         // Gravity projected along the road. Keep the effect modest for arcade handling.
         if (!SphereMode && (Mathf.Abs(previousLongitudinal) > .25f || throttle > 0 || brake > 0))
-            longitudinal += Mathf.Clamp(24 * Vector3.Dot(groundNormal, forward), -4, 4) * .65f * dt;
+            longitudinal += Mathf.Clamp(24 * Vector3.Dot(groundNormal, forward), -12, 12) * dt;
         float blend = 1 - Mathf.Exp(-8 * dt);
         longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,
             Mathf.Clamp((longitudinal - previousLongitudinal) / dt, -20, 20), blend);
@@ -211,15 +231,16 @@ public sealed class DriveController : MonoBehaviour
             float frontSlip = angle - Mathf.Atan2(lateral + 1.10f * yawRate, safe);
             float rearSlip = -Mathf.Atan2(lateral - 1.34f * yawRate, safe);
             float brakeGrip = Mathf.Sqrt(1 - Mathf.Pow(Mathf.Clamp(brakeStrength * pedal / 13.5f, 0, .9f), 2));
-            float fc = 7.4f * brakeGrip;
-            float rc = Mathf.Lerp(6.1f * brakeGrip, Mathf.Max(.1f, handbrakeGrip), handbrake);
+            float fc = 5.2f * brakeGrip;
+            float rc = Mathf.Lerp(3.8f * brakeGrip, Mathf.Max(.1f, handbrakeGrip), handbrake);
             float ff = fc * (float)System.Math.Tanh(55 * frontSlip / fc);
             float rf = rc * (float)System.Math.Tanh(Mathf.Lerp(62, 18, handbrake) * rearSlip / rc);
             float fl = ff * Mathf.Cos(angle);
             float yawAcceleration = (1.10f * fl - 1.34f * rf) / 1.65f;
             float slowYaw = f / 2.44f * Mathf.Tan(angle);
             yawRate = Mathf.Clamp(yawRate + (dynamic * yawAcceleration + (1 - dynamic) * (slowYaw - yawRate) * 12) * sub, -3.2f, 3.2f);
-            velocity += (right * (fl + rf) - forward * (ff * Mathf.Sin(angle))) * (sub * dynamic);
+            // Keep more forward momentum while the front tires steer.
+            velocity += (right * (fl + rf) - forward * (ff * Mathf.Sin(angle) * .2f)) * (sub * dynamic);
             float turn = yawRate * sub;
             velocity = Quaternion.AngleAxis(turn * (1 - dynamic) * Mathf.Rad2Deg, Vector3.up) * velocity;
             transform.Rotate(0, turn * Mathf.Rad2Deg, 0, Space.World);
