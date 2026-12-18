@@ -185,7 +185,7 @@ public sealed class DriveController : MonoBehaviour
                 Mathf.InverseLerp(.12f,.55f,Mathf.Abs(slipAngle))) : 0;
             float steerAngle = steering * Mathf.Lerp(.82f,.33f,Mathf.InverseLerp(5,33,speed));
             float frontShare = brake > 0 ? .62f : Mathf.Clamp01(frontTorqueShare);
-            Vector3 force = Vector3.zero, lockedForce = Vector3.zero;
+            Vector3 force = Vector3.zero, rollingSideForce = Vector3.zero;
             float moment = 0;
             for (int wheel = 0; wheel < 4; wheel++)
             {
@@ -204,7 +204,7 @@ public sealed class DriveController : MonoBehaviour
                 // The front wheels stay rolling and can steer during the lock. Give
                 // the front axle a modest arcade cornering reserve in a real slide.
                 if (!front) grip *= Mathf.Lerp(1,.44f,rearSlide);
-                else grip *= Mathf.Lerp(1,1.42f,rearSlide*(1-handbrake));
+                else grip *= Mathf.Lerp(1,1.65f,rearSlide*(1-handbrake));
                 grip = Mathf.Max(.1f,grip);
                 float driveForce = requestedDrive * (front ? frontShare : 1-frontShare) * .5f;
                 // Front drive remains connected; rear drive is blended out with the lock below.
@@ -217,6 +217,11 @@ public sealed class DriveController : MonoBehaviour
                     ? -sideLimit * (float)System.Math.Tanh((front ? 30f : 36f) * slip / sideLimit) : 0;
                 float localX = driveForce*sin + sideForce*cos;
                 float localZ = driveForce*cos - sideForce*sin;
+                // Track rolling lateral scrub separately from actual drivetrain
+                // and locked-wheel brake forces. Power should not disappear into
+                // the same correction that reduces excessive sideways drag.
+                rollingSideForce += (right*sideForce*cos-forward*sideForce*sin)
+                    * (front ? 1 : 1-handbrake);
                 if (!front)
                 {
                     // Locked tires oppose their own contact-patch motion in both
@@ -226,7 +231,6 @@ public sealed class DriveController : MonoBehaviour
                     float lockedScale = lockGrip * Mathf.Clamp(load,.75f,1.25f) / Mathf.Max(contactSpeed,1);
                     localX = Mathf.Lerp(localX,-wheelSide*lockedScale,handbrake);
                     localZ = Mathf.Lerp(localZ,-wheelForward*lockedScale,handbrake);
-                    lockedForce += (right * -wheelSide + forward * -wheelForward) * (lockedScale*handbrake);
                 }
                 force += right*localX + forward*localZ;
                 moment += z*localX - x*localZ;
@@ -261,8 +265,12 @@ public sealed class DriveController : MonoBehaviour
             if (brake < .01f && speed > .3f)
             {
                 Vector3 travel = velocity / speed;
-                float scrub = Vector3.Dot(force-lockedForce,travel);
-                float retention = Mathf.Max(slide*.82f,handbrake*.55f);
+                float scrub = Vector3.Dot(rollingSideForce,travel);
+                // An unlocked, powered slide can keep its energy even as the
+                // chassis begins to straighten. Restore only lateral scrub;
+                // never remove service-brake, coasting, or true handbrake drag.
+                float poweredSlide = rearSlide*throttle*(1-handbrake);
+                float retention = Mathf.Max(Mathf.Max(slide*.82f,poweredSlide*.90f),handbrake*.55f);
                 if (scrub < 0) force -= travel * scrub * retention;
             }
             velocity += (force*dynamic + forward*lowSpeedDrive*(1-dynamic) + forward*grade)*sub;
@@ -435,5 +443,6 @@ public sealed class DriveController : MonoBehaviour
         }
     }
 }
+
 
 
