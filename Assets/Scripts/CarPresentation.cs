@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 public sealed class CarPresentation : MonoBehaviour
 {
     public DriveController drive;
-    Transform exterior, cabin, cockpit, steeringWheel, body;
+    Transform exterior, cabin, body;
     readonly Transform[] mounts = new Transform[4], wheels = new Transform[4], pods = new Transform[2];
     readonly Light[] lamps = new Light[2];
     readonly ParticleSystem[] smoke = new ParticleSystem[2];
@@ -94,27 +94,9 @@ public sealed class CarPresentation : MonoBehaviour
         }
         MeshPart(exterior,"Fender lip",v.ToArray(),t.ToArray(),paint);
     }
-    void Ring(Transform parent, float radius, float tube, Material mat)
-    {
-        var verts = new Vector3[32 * 8]; var tris = new int[32 * 8 * 6];
-        for (int i = 0; i < 32; i++)
-        for (int j = 0; j < 8; j++)
-        {
-            float a = i * Mathf.PI * 2 / 32, b = j * Mathf.PI * 2 / 8;
-            verts[i * 8 + j] = new Vector3((radius + tube * Mathf.Cos(b)) * Mathf.Cos(a),
-                (radius + tube * Mathf.Cos(b)) * Mathf.Sin(a), tube * Mathf.Sin(b));
-            int k = (i * 8 + j) * 6, p = i * 8 + j, q = ((i + 1) % 32) * 8 + j;
-            int r = i * 8 + (j + 1) % 8, s = ((i + 1) % 32) * 8 + (j + 1) % 8;
-            tris[k] = p; tris[k+1] = q; tris[k+2] = r; tris[k+3] = r; tris[k+4] = q; tris[k+5] = s;
-        }
-        var mesh = new Mesh(); mesh.vertices = verts; mesh.triangles = tris; mesh.RecalculateNormals();
-        var go = new GameObject("Steering rim"); go.transform.SetParent(parent, false);
-        go.AddComponent<MeshFilter>().sharedMesh = mesh; go.AddComponent<MeshRenderer>().sharedMaterial = mat;
-    }
-
     public void Build(Transform bodyRoot)
     {
-        body=bodyRoot; exterior=Group("Exterior",body); cabin=Group("Cabin",exterior); cockpit=Group("Cockpit",body);
+        body=bodyRoot; exterior=Group("Exterior",body); cabin=Group("Cabin",exterior);
         paint=Mat(new Color(.88f,.85f,.75f),.72f); paint.SetFloat("_Metallic",.28f);
         dark=Mat(new Color(.025f,.032f,.04f),.28f);
         glass=Mat(new Color(.035f,.065f,.09f),.87f);
@@ -182,12 +164,6 @@ public sealed class CarPresentation : MonoBehaviour
             lamps[i].color=new Color(1,.86f,.64f); lamps[i].range=52; lamps[i].spotAngle=50;
             lamps[i].innerSpotAngle=30; lamps[i].intensity=320; lamps[i].shadows=LightShadows.Soft;
         }
-        Box(cockpit,"Dashboard",new Vector3(0,.89f,.48f),new Vector3(1.25f,.16f,.38f),dark);
-        Box(cockpit,"Instruments",new Vector3(-.38f,1.00f,.42f),new Vector3(.48f,.15f,.12f),metal);
-        steeringWheel=Group("Steering wheel",cockpit); steeringWheel.localPosition=new Vector3(-.34f,1.02f,.15f);
-        Ring(steeringWheel,.20f,.025f,dark);
-        Box(steeringWheel,"Spoke",Vector3.zero,new Vector3(.34f,.035f,.035f),metal);
-        cockpit.gameObject.SetActive(false);
         for (int i=0;i<2;i++) { smoke[i]=MakeSmoke(i==0 ? -.75f : .75f); trails[i]=MakeTrail(); }
     }
     ParticleSystem MakeSmoke(float x)
@@ -210,11 +186,10 @@ public sealed class CarPresentation : MonoBehaviour
 
     public void SetView(int mode)
     {
-        bool inside = mode == 3;
-        if (exterior) foreach (var r in exterior.GetComponentsInChildren<Renderer>(true)) r.enabled=!inside;
+        bool hideCar = mode == 2;
+        if (exterior) foreach (var r in exterior.GetComponentsInChildren<Renderer>(true)) r.enabled=!hideCar;
         if (cabin) cabin.gameObject.SetActive(mode != 1);
-        if (cockpit) cockpit.gameObject.SetActive(inside);
-        foreach (var m in mounts) if (m) m.gameObject.SetActive(!inside);
+        foreach (var m in mounts) if (m) m.gameObject.SetActive(!hideCar);
     }
     public void SetWheelHeight(int index, float height)
     {
@@ -242,7 +217,6 @@ public sealed class CarPresentation : MonoBehaviour
             mounts[i].localRotation=Quaternion.Euler(0,i<2 ? drive.Steering*Mathf.Lerp(48,24,Mathf.Clamp01(drive.Speed/30)) : 0,0);
             wheels[i].Rotate(forward/.34f*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
-        steeringWheel.localRotation=Quaternion.Euler(0,0,-drive.Steering*85);
         float slide=drive.Speed>5 ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
         foreach (var ps in smoke) { var e=ps.emission; e.rateOverTime=slide*45; }
     }
@@ -370,7 +344,3 @@ public sealed class CarPresentation : MonoBehaviour
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
     }
 }
-
-
-
-

@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 [RequireComponent(typeof(Camera))]
 public sealed class DrivingCamera : MonoBehaviour
@@ -6,74 +7,228 @@ public sealed class DrivingCamera : MonoBehaviour
     public Transform target;
     public DriveController drive;
     public CarPresentation visual;
-    [SerializeField] float chaseDistance = 4.2f;
-    [SerializeField] float chaseHeight = 1.65f;
+    [SerializeField] float chaseDistance = 5.2f;
+    [SerializeField] float chasePitch = 12f;
+    [SerializeField] float followTime = .14f, yawTime = .24f;
     readonly RaycastHit[] hits = new RaycastHit[32];
     Camera view;
+    SpeedStreaks streaks;
     int mode;
-    float orbitYaw, orbitPitch;
-    Vector3 lastMouse;
+    float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
+    float followYaw, yawVelocity, speedEffect, accelerationEffect, fovVelocity;
+    float previousSpeed;
+    Vector3 lastMouse, followPivot, followPosition;
+    bool initialized;
 
-    void Awake() { view = GetComponent<Camera>(); }
+    void Awake()
+    {
+        view = GetComponent<Camera>();
+        streaks = new SpeedStreaks(transform);
+    }
 
     void Update()
     {
         if (Input.GetKeyDown(KeyCode.C))
         {
-            mode = (mode + 1) % 4;
-            orbitYaw = orbitPitch = 0;
+            mode = (mode + 1) % 3;
+            orbitYaw = orbitPitch = orbitYawVelocity = orbitPitchVelocity = 0;
+            idleTime = 0;
+            initialized = false;
             if (visual) visual.SetView(mode);
         }
-        if (mode == 0 && Input.GetMouseButton(1) && !Input.GetMouseButtonDown(1))
+        float dt = Time.deltaTime;
+        bool orbiting = mode == 0 && Input.GetMouseButton(1);
+        if (orbiting)
         {
-            Vector3 delta = Input.mousePosition - lastMouse;
-            orbitYaw += delta.x * .25f;
-            orbitPitch = Mathf.Clamp(orbitPitch - delta.y * .25f, -25, 48);
+            if (!Input.GetMouseButtonDown(1))
+            {
+                Vector3 delta = Input.mousePosition - lastMouse;
+                orbitYaw = Mathf.DeltaAngle(0,orbitYaw + delta.x*.25f);
+                orbitPitch = Mathf.Clamp(orbitPitch - delta.y*.25f,-20,42);
+            }
+            orbitYawVelocity = orbitPitchVelocity = 0;
+            idleTime = 0;
+        }
+        else
+        {
+            idleTime += dt;
+            if (Input.GetKeyDown(KeyCode.Escape)) idleTime = 1;
+            if (idleTime > .65f)
+            {
+                orbitYaw = Mathf.SmoothDampAngle(orbitYaw,0,ref orbitYawVelocity,.42f,360,dt);
+                orbitPitch = Mathf.SmoothDamp(orbitPitch,0,ref orbitPitchVelocity,.42f,dt);
+                if (Mathf.Abs(orbitYaw)<.02f && Mathf.Abs(orbitYawVelocity)<.1f) orbitYaw=0;
+                if (Mathf.Abs(orbitPitch)<.02f && Mathf.Abs(orbitPitchVelocity)<.1f) orbitPitch=0;
+            }
         }
         lastMouse = Input.mousePosition;
-        if (Input.GetKeyDown(KeyCode.Escape)) orbitYaw = orbitPitch = 0;
     }
 
     void LateUpdate()
     {
-        if (!target) return;
+        if (!target || !view || Time.deltaTime <= 0) return;
+        float dt = Mathf.Min(Time.deltaTime,.06f);
+        float speed = drive ? drive.Speed : 0;
+        float chassisYaw = target.eulerAngles.y;
+        if (!initialized)
+        {
+            followYaw = chassisYaw;
+            followPivot = target.position + Vector3.up*.95f;
+            followPosition = followPivot + Quaternion.Euler(chasePitch,followYaw,0)*Vector3.back*chaseDistance;
+            yawVelocity = 0;
+            previousSpeed = speed;
+            initialized = true;
+        }
+        float accel = Mathf.Clamp((speed-previousSpeed)/dt,-12,12);
+        previousSpeed = speed;
+        speedEffect = Mathf.Lerp(speedEffect,Mathf.SmoothStep(0,1,Mathf.InverseLerp(3,35,speed)),1-Mathf.Exp(-4*dt));
+        accelerationEffect = Mathf.Lerp(accelerationEffect,Mathf.Clamp01(accel/5),1-Mathf.Exp(-3*dt));
+
+        float desiredYaw = chassisYaw;
+        Vector3 velocity = drive ? drive.WorldVelocity : Vector3.zero;
+        if (velocity.sqrMagnitude > 16 && Vector3.Dot(velocity,target.forward)>0)
+        {
+            float travelYaw = Mathf.Atan2(velocity.x,velocity.z)*Mathf.Rad2Deg;
+            float slip = Mathf.Clamp(Mathf.DeltaAngle(chassisYaw,travelYaw),-40,40);
+            desiredYaw += slip * .30f;
+        }
+        followYaw = Mathf.SmoothDampAngle(followYaw,desiredYaw,ref yawVelocity,yawTime,240,dt);
+        Vector3 heading = Quaternion.Euler(0,followYaw,0)*Vector3.forward;
+
         if (mode == 0)
         {
-            Vector3 pivot = target.position + Vector3.up * 1.05f;
-            Vector3 offset = Quaternion.Euler(orbitPitch, orbitYaw, 0)
-                * new Vector3(0, chaseHeight - 1.05f, -chaseDistance);
-            Vector3 desired = pivot + target.rotation * offset;
-            Vector3 ray = desired - pivot;
-            float distance = ray.magnitude;
-            Vector3 direction = ray / Mathf.Max(distance, .001f);
-            int count = Physics.SphereCastNonAlloc(pivot, .18f, direction, hits,
-                distance, ~0, QueryTriggerInteraction.Ignore);
-            float clearDistance = distance;
-            for (int i = 0; i < count; i++)
+            Vector3 pivot = target.position + Vector3.up*.95f;
+            // Velocity feed-forward keeps the car framed at speed. The remaining
+            // correction smooths collisions, slope changes and heading movement.
+            Vector3 prediction = velocity; prediction.y = 0;
+            if ((pivot-followPivot).sqrMagnitude > 36) followPivot=pivot;
+            else followPivot = Vector3.Lerp(followPivot+prediction*dt,pivot,1-Mathf.Exp(-dt/Mathf.Max(.03f,followTime)));
+            float distance = chaseDistance + speedEffect*1.05f + accelerationEffect*.25f;
+            Quaternion orbit = Quaternion.Euler(Mathf.Clamp(chasePitch+orbitPitch,-8,60),followYaw+orbitYaw,0);
+            Vector3 desired = followPivot + orbit*Vector3.back*distance;
+            if ((desired-followPosition).sqrMagnitude > 100) followPosition=desired;
+            else followPosition = Vector3.Lerp(followPosition+prediction*dt,desired,1-Mathf.Exp(-dt/Mathf.Max(.04f,followTime)));
+            Vector3 ray = followPosition-followPivot;
+            float length = ray.magnitude;
+            if (length > .01f)
             {
-                var collider = hits[i].collider;
-                if (!collider || (drive && drive.OwnsCollider(collider)) || collider.transform == target || collider.transform.IsChildOf(target)) continue;
-                clearDistance = Mathf.Min(clearDistance, Mathf.Max(.35f, hits[i].distance - .12f));
+                Vector3 direction = ray/length;
+                int count = Physics.SphereCastNonAlloc(followPivot,.18f,direction,hits,length,~0,QueryTriggerInteraction.Ignore);
+                float clear = length;
+                for (int i=0;i<count;i++)
+                {
+                    var col = hits[i].collider;
+                    if (!col || (drive && drive.OwnsCollider(col)) || col.transform==target || col.transform.IsChildOf(target)) continue;
+                    clear = Mathf.Min(clear,Mathf.Max(.32f,hits[i].distance-.10f));
+                }
+                followPosition = followPivot + direction*clear;
             }
-            // Follow the current rendered pose exactly. World-space damping
-            // added several metres of lag at speed in the previous camera.
-            transform.position = pivot + direction * clearDistance;
-            Vector3 look = target.forward + Vector3.down * .17f;
-            if (Mathf.Abs(orbitYaw) > .01f || Mathf.Abs(orbitPitch) > .01f)
-                look = target.position + Vector3.up * 1.0f - transform.position;
-            transform.rotation = Quaternion.LookRotation(look, Vector3.up);
+            transform.position = followPosition;
+            float forwardFocus = 1.45f*(1-Mathf.Clamp01(Mathf.Abs(orbitYaw)/65));
+            Vector3 focus = followPivot + heading*forwardFocus;
+            transform.rotation = Quaternion.LookRotation(focus-transform.position,Vector3.up);
         }
         else
         {
-            // Hood view sits behind the popups with the hood in frame.
-            Vector3 offset = mode == 1 ? new Vector3(0,1.10f,.20f)
-                : mode == 2 ? new Vector3(0,.62f,1.94f) : new Vector3(-.34f,1.10f,.02f);
+            // Hood and bumper keep the road visible as the field of view expands.
+            Vector3 offset = mode == 1 ? new Vector3(0,1.10f,.20f-speedEffect*.06f)
+                : new Vector3(0,.62f,1.94f+speedEffect*.05f);
             Quaternion tilt = mode == 1 ? Quaternion.Euler(1.5f,0,0) : Quaternion.identity;
-            transform.SetPositionAndRotation(target.TransformPoint(offset), target.rotation * tilt);
+            transform.SetPositionAndRotation(target.TransformPoint(offset),target.rotation*tilt);
+            followPivot=target.position+Vector3.up*.95f;
         }
-        if (view && drive) view.fieldOfView = Mathf.Lerp(mode == 1 ? 72 : 75, mode == 1 ? 76 : 82, Mathf.Clamp01(drive.Speed / drive.maxSpeed));
+
+        float baseFov = mode == 1 ? 70 : mode == 2 ? 72 : 70;
+        float desiredFov = baseFov + speedEffect*10 + accelerationEffect*2.5f;
+        view.fieldOfView = Mathf.SmoothDamp(view.fieldOfView,desiredFov,ref fovVelocity,.28f,30,dt);
+        float wind = Mathf.SmoothStep(0,1,Mathf.InverseLerp(12,34,speed));
+        streaks.Render(view,wind,dt);
+    }
+
+    void OnDestroy() { if (streaks != null) streaks.Dispose(); }
+
+    // Subtle radial streaks live in camera space and stay clear of the road center.
+    sealed class SpeedStreaks
+    {
+        const int Count = 44;
+        readonly GameObject go;
+        readonly Mesh mesh;
+        readonly Material material;
+        readonly Vector3[] vertices = new Vector3[Count*4];
+        readonly Color[] colors = new Color[Count*4];
+        readonly float[] angles = new float[Count], phases = new float[Count], sizes = new float[Count];
+        float clock;
+        public SpeedStreaks(Transform parent)
+        {
+            Shader shader = Shader.Find("Sprites/Default");
+            if (!shader) return;
+            material = new Material(shader);
+            material.mainTexture = Texture2D.whiteTexture;
+            material.renderQueue = 3100;
+            go = new GameObject("Speed streaks");
+            go.transform.SetParent(parent,false);
+            mesh = new Mesh { name = "Speed streaks" }; mesh.MarkDynamic();
+            var triangles = new int[Count*6];
+            var random = new System.Random(721);
+            for (int i=0;i<Count;i++)
+            {
+                angles[i]=(float)random.NextDouble()*Mathf.PI*2;
+                phases[i]=(float)random.NextDouble();
+                sizes[i]=.65f+(float)random.NextDouble()*.7f;
+                int a=i*4, k=i*6;
+                triangles[k]=a; triangles[k+1]=a+1; triangles[k+2]=a+2;
+                triangles[k+3]=a; triangles[k+4]=a+2; triangles[k+5]=a+3;
+            }
+            mesh.vertices=vertices; mesh.triangles=triangles;
+            var filter=go.AddComponent<MeshFilter>(); filter.sharedMesh=mesh;
+            var renderer=go.AddComponent<MeshRenderer>(); renderer.sharedMaterial=material;
+            renderer.shadowCastingMode=ShadowCastingMode.Off; renderer.receiveShadows=false;
+            go.SetActive(false);
+        }
+
+        static Vector3 Point(Vector2 uv, float halfWidth, float halfHeight)
+            => new Vector3((uv.x*2-1)*halfWidth,(uv.y*2-1)*halfHeight,.55f);
+
+        public void Render(Camera cam, float strength, float dt)
+        {
+            if (!go) return;
+            bool visible = strength > .01f;
+            if (go.activeSelf != visible) go.SetActive(visible);
+            if (!visible) return;
+            clock += dt*(.25f+strength*.75f);
+            float hh = Mathf.Tan(cam.fieldOfView*Mathf.Deg2Rad*.5f)*.55f;
+            float hw = hh*cam.aspect;
+            float aspect = Mathf.Max(.1f,cam.aspect);
+            Vector2 center = new Vector2(.5f,.55f);
+            for (int i=0;i<Count;i++)
+            {
+                float phase = Mathf.Repeat(phases[i]+clock*sizes[i],1);
+                float ca=Mathf.Cos(angles[i]), sa=Mathf.Sin(angles[i]);
+                float edge = Mathf.Min(.5f*aspect/Mathf.Max(.001f,Mathf.Abs(ca)),
+                    .45f/Mathf.Max(.001f,Mathf.Abs(sa)));
+                float radius = edge*Mathf.Lerp(.52f,1.15f,phase);
+                Vector2 direction = new Vector2(ca/aspect,sa);
+                Vector2 head = center+direction*radius;
+                float length = edge*(.045f+.10f*strength)*sizes[i];
+                Vector2 tail = head-direction*length;
+                Vector2 mid = (head+tail)*.5f;
+                Vector2 side = new Vector2(-sa/aspect,ca)*(.0012f+.0010f*strength)*sizes[i];
+                int a=i*4;
+                vertices[a]=Point(tail,hw,hh); vertices[a+1]=Point(mid+side,hw,hh);
+                vertices[a+2]=Point(head,hw,hh); vertices[a+3]=Point(mid-side,hw,hh);
+                float alpha=.30f*strength*Mathf.Sin(phase*Mathf.PI);
+                Color clear=new Color(.76f,.86f,1,0), peak=new Color(.76f,.86f,1,alpha);
+                colors[a]=clear; colors[a+1]=peak; colors[a+2]=clear; colors[a+3]=peak;
+            }
+            mesh.vertices=vertices; mesh.colors=colors;
+            mesh.bounds=new Bounds(new Vector3(0,0,.55f),new Vector3(hw*3,hh*3,.1f));
+        }
+
+        public void Dispose()
+        {
+            if (go) Object.Destroy(go);
+            if (mesh) Object.Destroy(mesh);
+            if (material) Object.Destroy(material);
+        }
     }
 }
-
-
-
