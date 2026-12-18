@@ -53,7 +53,7 @@ public sealed class DriveHud : MonoBehaviour
         float width = Screen.width / scale;
         GUI.Box(new Rect(16,16,365,236),"",panel);
         GUI.Label(new Rect(30,24,335,34),$"{Mathf.CeilToInt(remaining)/60:00}:{Mathf.CeilToInt(remaining)%60:00}   /   TEST RUN",heading);
-        GUI.Label(new Rect(30,60,335,28),$"SPEED  {drive.Speed*3.6f:000} km/h    GEAR  {drive.Gear}",label);
+        GUI.Label(new Rect(30,60,335,28),$"SPEED  {drive.Speed*3.6f:000} km/h    GEAR  {(drive.ReverseGear ? "R" : drive.Gear.ToString())}",label);
         GUI.Label(new Rect(30,88,335,28),$"DRIFT  {drive.DriftAngle:0.0} deg  {(drive.IsDrifting ? "ACTIVE" : "-")}   RPM {drive.EngineRpm:0}",label);
         if (!running && result == null && GUI.Button(new Rect(30,120,172,34),"START TEST RUN")) running = true;
         if (result != null) GUI.Label(new Rect(30,120,335,32),result,heading);
@@ -102,10 +102,3 @@ public sealed class DriveHud : MonoBehaviour
         GUI.matrix = old;
     }
 }
-
-
-
-
-
-
-

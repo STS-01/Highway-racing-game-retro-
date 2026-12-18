@@ -13,7 +13,8 @@ public sealed class DriveController : MonoBehaviour
     public float frontTireGrip = 4.1f, rearTireGrip = 4.6f;
     [Range(.08f,1f)] public float lockedRearGrip = .12f;
     const float StopSpeed = .75f; // m/s, settles the last few km/h without sideways creep
-    public bool BrakeLightsOn => (pedal > .05f && reverseTime < .65f) || handbrake > .10f;
+    public bool BrakeLightsOn => (pedal > .05f && !reverseSelected) || reverseBraking || handbrake > .10f;
+    public bool ReverseGear => reverseSelected;
     public float Handbrake => handbrake;
     public float RearWheelSpin => rearWheelSpin;
     public float ActiveFrontTorqueShare { get; private set; } = .45f;
@@ -34,7 +35,7 @@ public sealed class DriveController : MonoBehaviour
     public float EngineRpm => rpm;
     public float Speed => velocity.magnitude;
     // Signed angle from the chassis heading to the direction of travel.
-    public float DriftAngle => velocity.sqrMagnitude < .01f ? 0 :
+    public float DriftAngle => reverseSelected || velocity.sqrMagnitude < .01f ? 0 :
         Mathf.DeltaAngle(transform.eulerAngles.y, Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg);
     public float Slip => DriftAngle;
     public bool IsDrifting { get; private set; }
@@ -51,6 +52,7 @@ public sealed class DriveController : MonoBehaviour
     static readonly Vector3 FootCenter = new Vector3(0,.59f,0);
     Vector3 velocity;
     float yawRate, steering, handbrake, pedal, vertical, reverseTime;
+    bool reverseSelected, reverseBraking;
     float rearSlide, rearWheelSpin, loadTransfer, powerSlip;
     // The lever can release immediately without the tires regaining lateral grip instantly.
     float rearGripRecovery;
@@ -108,6 +110,7 @@ public sealed class DriveController : MonoBehaviour
         float dt = frame / steps;
         for (int i = 0; i < steps; i++)
         {
+            if (SimulateReverse(dt,throttle,brake,steer,handbrakePressed)) continue;
             if (ArcadeMode) SimulateArcade(dt,throttle,brake,steer,handbrakePressed);
             else Simulate(dt, throttle, brake, steer, handbrakePressed);
         }
@@ -123,11 +126,90 @@ public sealed class DriveController : MonoBehaviour
         rearSlide = rearWheelSpin = powerSlip = rearGripRecovery = loadTransfer = 0;
         arcadeDrift = arcadeDirection = arcadeEntryWindow = arcadeTravelRate = 0;
         steering = handbrake = pedal = reverseTime = yawRate = shiftTime = 0;
+        reverseSelected = reverseBraking = false;
         Understeer = Oversteer = FrontSlipDegrees = RearSlipDegrees = 0;
         ActiveFrontTorqueShare = frontTorqueShare;
         IsDrifting = false;
         gear = 1;
         rpm = 900;
+    }
+
+    // A held S selects reverse only from near-rest. Once selected, the
+    // drivetrain remains in reverse while coasting until W brings it to a
+    // stop. The forward solvers still handle every normal driving step.
+    bool SimulateReverse(float dt, float throttle, float brake, float steer, bool handbrakePressed)
+    {
+        bool reverseRequest = brake > .01f && throttle < .01f;
+        reverseBraking = false;
+        if (!reverseSelected)
+        {
+            if (!reverseRequest || Speed > StopSpeed)
+            {
+                reverseTime = 0;
+                return false;
+            }
+            // Stop against the grade while waiting to engage reverse; do not
+            // let tiny forward velocities repeatedly reset the hold timer.
+            reverseTime += dt;
+            velocity = Vector3.zero;
+            if (reverseTime >= .65f) reverseSelected = true;
+        }
+        else if (throttle > .01f && brake < .01f && Speed < .08f)
+        {
+            reverseSelected = false;
+            reverseTime = 0;
+            velocity = Vector3.zero;
+            yawRate = 0;
+            return false;
+        }
+
+        float previous = Mathf.Max(0,-Vector3.Dot(velocity,transform.forward));
+        float speed = previous;
+        steering = Mathf.MoveTowards(steering,steer,dt*(ArcadeMode ? 8 : steeringResponse));
+        pedal = Mathf.MoveTowards(pedal,brake,dt*(ArcadeMode ? 7 : 3));
+        handbrake = Mathf.MoveTowards(handbrake,handbrakePressed ? 1 : 0,dt*(handbrakePressed ? 14 : 20));
+        bool noPedals = throttle < .01f && brake < .01f;
+        if (reverseSelected)
+        {
+            float reverseLimit = maxSpeed*(ArcadeMode ? .30f : .35f);
+            float grade = Mathf.Clamp((ArcadeMode ? 10f : 24f)*Vector3.Dot(groundNormal,transform.forward),-3.5f,3.5f);
+            if (reverseRequest)
+                speed = Mathf.Clamp(speed+((ArcadeMode ? 6f : 9f)*pedal-grade)*dt,0,reverseLimit);
+            else if (!noPedals)
+            {
+                reverseBraking = speed > .08f;
+                speed = Mathf.MoveTowards(speed,0,brakeStrength*dt);
+            }
+            else
+            {
+                speed = Mathf.MoveTowards(speed,0,.9f*dt);
+                if (speed >= StopSpeed) speed = Mathf.Clamp(speed-grade*dt,0,reverseLimit);
+                else speed = 0;
+            }
+            speed = Mathf.MoveTowards(speed,0,handbrake*(ArcadeMode ? 1.5f : handbrakeDeceleration)*dt);
+            float desiredYaw = ArcadeMode ? -steering*Mathf.Min(speed/4f,1.4f)
+                : Mathf.Clamp(-speed/2.2f*Mathf.Tan(steering*.70f),-1.4f,1.4f);
+            yawRate = speed > .01f ? Mathf.Lerp(yawRate,desiredYaw,1-Mathf.Exp(-14*dt)) : 0;
+            transform.Rotate(0,yawRate*dt*Mathf.Rad2Deg,0,Space.World);
+            velocity = -transform.forward*speed;
+        }
+        else
+        {
+            speed = 0;
+            yawRate = 0;
+            velocity = Vector3.zero;
+        }
+        arcadeDrift = arcadeDirection = arcadeEntryWindow = arcadeTravelRate = 0;
+        rearSlide = rearWheelSpin = powerSlip = rearGripRecovery = loadTransfer = 0;
+        FrontSlipDegrees = RearSlipDegrees = Understeer = Oversteer = 0;
+        ActiveFrontTorqueShare = frontTorqueShare;
+        gear = 1; shiftTime = 0;
+        rpm = Mathf.MoveTowards(rpm,Mathf.Clamp(900+speed*360,900,5500),13000*dt);
+        float blend = 1-Mathf.Exp(-8*dt);
+        longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,(previous-speed)/dt,blend);
+        lateralAcceleration = Mathf.Lerp(lateralAcceleration,-speed*yawRate,blend);
+        MoveVehicle(dt,noPedals || !reverseSelected);
+        return true;
     }
 
     // Original arcade handling: pedal timing primes a slide; steering bends
@@ -138,7 +220,7 @@ public sealed class DriveController : MonoBehaviour
         Vector3 previousVelocity = velocity;
         float speed = velocity.magnitude;
         float longitudinal = Vector3.Dot(velocity,transform.forward);
-        bool reversing = longitudinal < -.2f;
+        bool reversing = longitudinal < -.01f && longitudinal < -speed*.5f;
         bool noPedals = throttle < .01f && brake < .01f;
         steering = Mathf.MoveTowards(steering,steer,dt*(Mathf.Abs(steer) < .01f ? 9 : 8));
         handbrake = Mathf.MoveTowards(handbrake,handbrakePressed ? 1 : 0,dt*(handbrakePressed ? 14 : 20));
@@ -182,12 +264,9 @@ public sealed class DriveController : MonoBehaviour
         }
         else if (brake > .01f)
         {
-            if (signedSpeed > .12f) { reverseTime = 0; signedSpeed = Mathf.MoveTowards(signedSpeed,0,8.8f*pedal*dt); }
-            else
-            {
-                reverseTime = throttle > .01f ? 0 : reverseTime+dt;
-                signedSpeed = Mathf.MoveTowards(signedSpeed,reverseTime >= .65f ? -maxSpeed*.30f : 0,6f*pedal*dt);
-            }
+            // Reverse engagement is handled by the shared near-rest state.
+            // A brake input during a slide must slow the current travel.
+            signedSpeed = Mathf.MoveTowards(signedSpeed,0,8.8f*pedal*dt);
         }
         else { reverseTime = 0; signedSpeed = Mathf.MoveTowards(signedSpeed,0,(.9f+.28f*arcadeDrift)*dt); }
         if ((brake < .01f && throttle > .01f) || Mathf.Abs(signedSpeed) >= StopSpeed)
@@ -195,7 +274,7 @@ public sealed class DriveController : MonoBehaviour
         signedSpeed = Mathf.MoveTowards(signedSpeed,0,handbrake*1.5f*dt);
         signedSpeed = Mathf.Clamp(signedSpeed,-maxSpeed*.30f,maxSpeed);
         // Uphill braking must not accidentally select reverse.
-        if (!reversing && signedSpeed < 0 && reverseTime < .65f) signedSpeed = 0;
+        if (!reversing && signedSpeed < 0) signedSpeed = 0;
         bool stopped = noPedals && Mathf.Abs(signedSpeed) < StopSpeed;
         if (stopped) signedSpeed = 0;
         float newSpeed = Mathf.Abs(signedSpeed);
@@ -327,17 +406,9 @@ public sealed class DriveController : MonoBehaviour
         }
         else if (brake > 0)
         {
-            if (longitudinal > .15f)
-            {
-                reverseTime = 0;
-                longitudinal = Mathf.MoveTowards(longitudinal, 0, brakeStrength * pedal * dt);
-            }
-            else
-            {
-                reverseTime = throttle > 0 ? 0 : reverseTime + dt;
-                longitudinal = Mathf.MoveTowards(longitudinal, reverseTime >= .65f ? -maxSpeed * .35f : 0,
-                    (reverseTime >= .65f ? 9 : brakeStrength) * pedal * dt);
-            }
+            // Service brakes oppose the current longitudinal movement;
+            // the shared reverse state selects reverse only at near-rest.
+            longitudinal = Mathf.MoveTowards(longitudinal,0,brakeStrength * pedal * dt);
         }
         else { reverseTime = 0; longitudinal = Mathf.MoveTowards(longitudinal, 0, .85f * dt); }
         float requestedDrive = (longitudinal - previousLongitudinal) / dt;
