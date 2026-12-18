@@ -664,13 +664,14 @@ public sealed class PrototypeWorld : MonoBehaviour
         RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared;
         RenderSettings.fogColor = new Color(.18f,.22f,.30f); RenderSettings.fogDensity = .0032f;
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(.39f,.43f,.53f);
-        var moon = new GameObject("Moonlight"); var light = moon.AddComponent<Light>();
-        light.type = LightType.Directional; light.color = new Color(.65f,.73f,1); light.intensity = .65f;
-        light.shadows = LightShadows.Soft; moon.transform.rotation = Quaternion.Euler(48,-35,0);
-        RenderSettings.sun = light;
+        RenderSettings.ambientLight = new Color(.075f,.085f,.12f);
+        RenderSettings.reflectionIntensity = 0;
+        RenderSettings.sun = null;
+        foreach (var light in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            if (light.type == LightType.Directional) light.enabled = false;
         var cam = Camera.main;
         if (cam) { cam.clearFlags = CameraClearFlags.Skybox; cam.backgroundColor = new Color(.035f,.045f,.08f); }
     }
 }
+
 

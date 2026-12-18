@@ -133,8 +133,7 @@ public sealed class TougeWeather : MonoBehaviour
         if (world) world.SetWetness(wet);
         RenderSettings.fogColor = Color.Lerp(new Color(.12f,.16f,.24f),new Color(.18f,.22f,.30f),wet);
         RenderSettings.fogDensity = Mathf.Lerp(.0015f,.0032f,wet);
-        RenderSettings.ambientLight = Color.Lerp(new Color(.32f,.37f,.49f),new Color(.39f,.43f,.53f),wet);
-        if (RenderSettings.sun) RenderSettings.sun.intensity = Mathf.Lerp(1f,.65f,wet);
+        RenderSettings.ambientLight = Color.Lerp(new Color(.065f,.075f,.11f),new Color(.085f,.095f,.13f),wet);
         if (sky) sky.SetFloat("_Exposure",Mathf.Lerp(1.2f,.83f,wet));
     }
 
@@ -145,4 +144,5 @@ public sealed class TougeWeather : MonoBehaviour
         if (skyMap) Destroy(skyMap);
     }
 }
+
 

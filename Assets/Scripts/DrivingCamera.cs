@@ -22,7 +22,7 @@ public sealed class DrivingCamera : MonoBehaviour
         {
             mode = (mode + 1) % 4;
             orbitYaw = orbitPitch = 0;
-            if (visual) visual.SetCockpit(mode == 3);
+            if (visual) visual.SetView(mode);
         }
         if (mode == 0 && Input.GetMouseButton(1) && !Input.GetMouseButtonDown(1))
         {
@@ -65,11 +65,14 @@ public sealed class DrivingCamera : MonoBehaviour
         }
         else
         {
-            Vector3 offset = mode == 1 ? new Vector3(0,1.1f,1.5f)
-                : mode == 2 ? new Vector3(0,.65f,2.1f) : new Vector3(-.34f,1.17f,-.15f);
-            transform.SetPositionAndRotation(target.TransformPoint(offset), target.rotation);
+            // Hood view sits behind the popups with the hood in frame.
+            Vector3 offset = mode == 1 ? new Vector3(0,1.08f,.24f)
+                : mode == 2 ? new Vector3(0,.62f,1.94f) : new Vector3(-.34f,1.10f,.02f);
+            Quaternion tilt = mode == 1 ? Quaternion.Euler(7,0,0) : Quaternion.identity;
+            transform.SetPositionAndRotation(target.TransformPoint(offset), target.rotation * tilt);
         }
-        if (view && drive) view.fieldOfView = Mathf.Lerp(75, 82, Mathf.Clamp01(drive.Speed / drive.maxSpeed));
+        if (view && drive) view.fieldOfView = Mathf.Lerp(mode == 1 ? 68 : 75, mode == 1 ? 73 : 82, Mathf.Clamp01(drive.Speed / drive.maxSpeed));
     }
 }
+
 
