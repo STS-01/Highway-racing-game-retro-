@@ -4,9 +4,6 @@ using UnityEngine;
 public sealed class PrototypeWorld : MonoBehaviour
 {
     readonly List<Vector3> route = new List<Vector3>();
-#if UNITY_EDITOR
-    public IReadOnlyList<Vector3> DiagnosticRoute => route;
-#endif
     readonly Dictionary<Vector2Int, List<int>> buckets = new Dictionary<Vector2Int, List<int>>();
     Material asphalt, soil, white, yellow, rail, pine;
     Mesh pineMesh;
