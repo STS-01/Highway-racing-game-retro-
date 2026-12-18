@@ -2,7 +2,7 @@ extends Node3D
 
 const CAR_SCRIPT = preload("res://scripts/player_car.gd")
 var hud: CanvasLayer
-var timer := 600.0
+var timer := 360.0
 var race_started := false
 var player: CharacterBody3D
 var track_points: Array[Vector3] = []
@@ -190,14 +190,14 @@ func _build_track() -> void:
 var hairpin_samples: Array[Vector2i] = []
 
 func _generate_route() -> Array[Vector3]:
-    # Each cluster has four alternating hairpins. Long connecting descents
-    # separate the clusters and give the car room to build speed.
+    # Each cluster has four alternating hairpins. Flowing bends
+    # connect the hairpins and the two clusters.
     hairpin_samples.clear()
     var segments: Array[Dictionary] = []
     var straight_total := 0.0
     var turn_total := 0.0
-    var radii := [[25.0, 34.0, 22.0, 30.0], [32.0, 23.0, 28.0, 38.0], [24.0, 31.0, 21.0, 35.0]]
-    var traverses := [[420.0, 520.0, 390.0, 620.0, 1200.0], [550.0, 370.0, 610.0, 440.0, 1300.0], [400.0, 580.0, 450.0, 530.0, 700.0]]
+    var radii := [[32.0, 39.0, 30.0, 35.0], [36.0, 31.0, 34.0, 41.0]]
+    var traverses := [[420.0, 520.0, 390.0, 620.0, 1200.0], [550.0, 370.0, 610.0, 440.0, 1300.0]]
     const RAMP := 0.12
     for cluster in range(2):
         for row in range(5):
@@ -210,7 +210,7 @@ func _generate_route() -> Array[Vector3]:
                 turn_total += arc_length
 
     # Scale the traverses to the requested total, keeping hairpin radii intact.
-    var scale := (10000.0 - turn_total) / straight_total
+    var scale := (5000.0 - turn_total) / straight_total
     var points: Array[Vector3] = [Vector3.ZERO]
     var pos := Vector3.ZERO
     var distance := 0.0
@@ -225,8 +225,8 @@ func _generate_route() -> Array[Vector3]:
             var weight_sum := 0.0
             for j in range(count):
                 var along := (float(j) + 0.5) * step
-                var weight := smoothstep(0.0, 45.0, along) * smoothstep(0.0, 45.0, length - along)
-                var wave := weight * (0.14 * sin(along / 14.0 + float(segment_index)) + 0.09 * sin(along / 27.0))
+                var weight := smoothstep(0.0, 20.0, along) * smoothstep(0.0, 20.0, length - along)
+                var wave := weight * (0.48 * sin(along / (21.0 + 3.0 * sin(float(segment_index))) + float(segment_index)) + 0.12 * sin(along / 11.0 + float(segment_index) * 0.7))
                 lateral_sum += sin(wave)
                 weight_sum += weight
             lateral_mean = lateral_sum / maxf(weight_sum, 1.0)
@@ -239,8 +239,8 @@ func _generate_route() -> Array[Vector3]:
                     hairpin_samples.append(Vector2i(points.size() - 1, int(segment.sign)))
             else:
                 var along := t * length
-                var envelope := smoothstep(0.0, 45.0, along) * smoothstep(0.0, 45.0, length - along)
-                var wave := envelope * (0.14 * sin(along / 14.0 + float(segment_index)) + 0.09 * sin(along / 27.0))
+                var envelope := smoothstep(0.0, 20.0, along) * smoothstep(0.0, 20.0, length - along)
+                var wave := envelope * (0.48 * sin(along / (21.0 + 3.0 * sin(float(segment_index))) + float(segment_index)) + 0.12 * sin(along / 11.0 + float(segment_index) * 0.7))
                 # Return to the same lateral axis at each hairpin entrance.
                 heading += asin(clampf(sin(wave) - lateral_mean * envelope, -0.95, 0.95))
             var s := distance + step * 0.5
@@ -714,7 +714,7 @@ func _build_hud() -> void:
     label.position = Vector2(24, 20)
     label.add_theme_font_size_override("font_size", 26)
     label.add_theme_color_override("font_color", Color(0.95, 0.88, 0.68))
-    label.text = "10:00"
+    label.text = "06:00"
     hud.add_child(label)
 
     var help := Label.new()
