@@ -550,8 +550,7 @@ public sealed class DriveController : MonoBehaviour
         MoveVehicle(dt,noPedals);
     }
 
-    // Shared collision and grounding path; rally solver retains the exact
-    // existing movement and guardrail response.
+    // Shared collision and grounding path for both driving modes.
     void MoveVehicle(float dt, bool noPedals)
     {
         ResolveRailOverlap();
@@ -572,7 +571,7 @@ public sealed class DriveController : MonoBehaviour
             if (wallNormal.sqrMagnitude > .5f)
             {
                 float impact = Mathf.Max(0, -Vector3.Dot(velocity, wallNormal));
-                Vector3 tangent = Vector3.ProjectOnPlane(velocity, wallNormal);
+                Vector3 tangent = velocity + wallNormal * impact;
                 if (hitGuardrail)
                 {
                     float loss = .12f * Mathf.Min(impact, tangent.magnitude * .2f) + .12f * 6 * dt;
@@ -593,6 +592,15 @@ public sealed class DriveController : MonoBehaviour
 
     static bool IsRail(Collider c) => c && c.name.StartsWith("GuardrailCollision");
 
+    Vector3 RailContactNormal(Collider rail, Vector3 contact, Vector3 fallback)
+    {
+        var world = rail.GetComponentInParent<PrototypeWorld>();
+        Vector3 normal = world ? world.RailNormal(rail,contact,transform.position) : Vector3.zero;
+        if (normal.sqrMagnitude < .5f)
+            normal = Vector3.ProjectOnPlane(fallback,Vector3.up).normalized;
+        return normal;
+    }
+
     void ResolveRailOverlap()
     {
         Vector3 center = transform.TransformPoint(FootCenter);
@@ -604,9 +612,10 @@ public sealed class DriveController : MonoBehaviour
             if (!IsRail(rail)) continue;
             if (!Physics.ComputePenetration(footprint, transform.TransformPoint(FootCenter), transform.rotation,
                 rail, rail.transform.position, rail.transform.rotation, out Vector3 normal, out float depth)) continue;
-            normal = Vector3.ProjectOnPlane(normal,Vector3.up).normalized;
+            if (Mathf.Abs(normal.y) > .85f) continue;
+            normal = RailContactNormal(rail,transform.TransformPoint(FootCenter),normal);
             if (normal.sqrMagnitude < .5f) continue;
-            controller.Move(normal * (depth + .015f));
+            controller.Move(normal * (Mathf.Min(depth,.4f) + .015f));
             float into = Vector3.Dot(velocity,normal);
             if (into < 0) velocity -= normal * into;
         }
@@ -625,8 +634,12 @@ public sealed class DriveController : MonoBehaviour
         {
             var h = sweepHits[i];
             if (!IsRail(h.collider) || h.distance >= nearest) continue;
-            Vector3 n = Vector3.ProjectOnPlane(h.normal,Vector3.up).normalized;
-            if (n.sqrMagnitude < .5f || Vector3.Dot(direction,n) >= 0) continue;
+            // For a cast that starts in contact, Unity can return distance=0
+            // and -direction instead of the rail's true side normal.
+            bool initialContact = h.distance <= .0001f;
+            Vector3 contact = initialContact ? transform.TransformPoint(FootCenter) : h.point;
+            Vector3 n = RailContactNormal(h.collider,contact,initialContact ? Vector3.zero : h.normal);
+            if (n.sqrMagnitude < .5f || Vector3.Dot(direction,n) >= -.0001f) continue;
             nearest = h.distance; normal = n;
         }
         if (normal == Vector3.zero) return movement;
@@ -697,19 +710,14 @@ public sealed class DriveController : MonoBehaviour
     void OnControllerColliderHit(ControllerColliderHit hit)
     {
         if (Mathf.Abs(hit.normal.y) > .65f) return;
-        Vector3 normal = Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
+        bool rail = IsRail(hit.collider);
+        Vector3 normal = rail ? RailContactNormal(hit.collider,hit.point,hit.normal)
+            : Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
         if (normal.sqrMagnitude < .5f) return;
         if (wallNormal == Vector3.zero || Vector3.Dot(velocity, normal) < Vector3.Dot(velocity, wallNormal))
         {
             wallNormal = normal;
-            hitGuardrail = hit.collider.name.StartsWith("GuardrailCollision");
+            hitGuardrail = rail;
         }
     }
 }
-
-
-
-
-
-
-

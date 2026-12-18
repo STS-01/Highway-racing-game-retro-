@@ -768,10 +768,59 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     // Sweep both faces along the same samples as the road. Collision uses
     // vertical faces only, so a grazing car cannot catch the top of a box.
+    readonly Dictionary<Collider, Vector3[]> railPaths = new Dictionary<Collider, Vector3[]>();
+
+    // Track the actual barrier centerline rather than trusting an edge/vertex
+    // collision normal from the physics engine. In particular, an initial
+    // box-cast overlap can report the opposite of the travel direction.
+    public Vector3 RailNormal(Collider barrier, Vector3 contact, Vector3 carCenter)
+    {
+        if (!railPaths.TryGetValue(barrier, out var path)) return Vector3.zero;
+        Vector3 q = transform.InverseTransformPoint(contact);
+        Vector3 center = transform.InverseTransformPoint(carCenter);
+        float best = float.MaxValue;
+        Vector3 closest = Vector3.zero, normal = Vector3.zero;
+        for (int i = 0; i < path.Length-1; i++)
+        {
+            Vector3 a = path[i], step = path[i+1]-a;
+            step.y = 0;
+            float lengthSq = step.sqrMagnitude;
+            if (lengthSq < .00001f) continue;
+            Vector3 delta = q-a; delta.y = 0;
+            Vector3 p = a + step*Mathf.Clamp01(Vector3.Dot(delta,step)/lengthSq);
+            Vector3 offset = q-p; offset.y = 0;
+            float sq = offset.sqrMagnitude;
+            if (sq >= best) continue;
+            best = sq;
+            closest = p;
+            normal = Vector3.Cross(Vector3.up,step).normalized;
+        }
+        if (Vector3.Dot(center-closest,normal) < 0) normal = -normal;
+        return transform.TransformDirection(normal);
+    }
+
     void BuildGuardrail(float sideSign)
     {
         var visualVerts = new List<Vector3>(); var visualTris = new List<int>();
         var wallVerts = new List<Vector3>(); var wallTris = new List<int>();
+        var path = new Vector3[route.Count];
+        // Share vertices at every joint, so the mesh collider is a continuous
+        // strip instead of a collection of independent coplanar quads.
+        for (int i = 0; i < route.Count; i++)
+        {
+            Vector3 side = Side(i);
+            Vector3 p = route[i] + side*(sideSign*4.55f) + Vector3.up*.65f;
+            path[i] = p;
+            Vector3 l = p-side*.11f, r = p+side*.11f;
+            Vector3 up = Vector3.up*.25f;
+            wallVerts.Add(l-up); wallVerts.Add(l+up);
+            wallVerts.Add(r-up); wallVerts.Add(r+up);
+            if (i == 0) continue;
+            int a = (i-1)*4, b = i*4;
+            // Match the outward-facing orientation of the original faces.
+            wallTris.AddRange(new[] { a,b,b+1, a,b+1,a+1,
+                                      a+2,a+3,b+3, a+2,b+3,b+2 });
+        }
         for (int i = 0; i < route.Count - 1; i++)
         {
             Vector3 s0 = Side(i), s1 = Side(i + 1);
@@ -779,13 +828,11 @@ public sealed class PrototypeWorld : MonoBehaviour
             Vector3 p1 = route[i+1] + s1 * (sideSign * 4.55f) + Vector3.up * .65f;
             Vector3 l0 = p0 - s0 * .11f, r0 = p0 + s0 * .11f;
             Vector3 l1 = p1 - s1 * .11f, r1 = p1 + s1 * .11f;
-            Vector3 up = Vector3.up * .17f, wallUp = Vector3.up * .25f;
+            Vector3 up = Vector3.up * .17f;
             AddFace(visualVerts, visualTris, l0+up, l1+up, r1+up, r0+up, Vector3.up);
             AddFace(visualVerts, visualTris, l0-up, r0-up, r1-up, l1-up, Vector3.down);
             AddFace(visualVerts, visualTris, l0-up, l1-up, l1+up, l0+up, -(s0+s1));
             AddFace(visualVerts, visualTris, r0-up, r0+up, r1+up, r1-up, s0+s1);
-            AddFace(wallVerts, wallTris, l0-wallUp, l1-wallUp, l1+wallUp, l0+wallUp, -(s0+s1));
-            AddFace(wallVerts, wallTris, r0-wallUp, r0+wallUp, r1+wallUp, r1-wallUp, s0+s1);
         }
         var visual = new Mesh { name = "Continuous guardrail", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         visual.SetVertices(visualVerts); visual.SetTriangles(visualTris, 0); visual.RecalculateNormals(); visual.RecalculateBounds();
@@ -794,7 +841,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         wall.SetVertices(wallVerts); wall.SetTriangles(wallTris, 0); wall.RecalculateBounds();
         var barrier = new GameObject("GuardrailCollision");
         barrier.transform.SetParent(transform, false);
-        barrier.AddComponent<MeshCollider>().sharedMesh = wall;
+        var collider = barrier.AddComponent<MeshCollider>();
+        collider.sharedMesh = wall;
+        railPaths.Add(collider,path);
     }
 
     static void AddFace(List<Vector3> vertices, List<int> triangles,
@@ -933,9 +982,3 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (cam) { cam.clearFlags = CameraClearFlags.Skybox; cam.backgroundColor = new Color(.035f,.045f,.08f); }
     }
 }
-
-
-
-
-
-
