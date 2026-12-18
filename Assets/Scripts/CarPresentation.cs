@@ -13,6 +13,7 @@ public sealed class CarPresentation : MonoBehaviour
     readonly RaycastHit[] groundHits = new RaycastHit[12];
     Material paint, dark, glass, metal, red, lens, brakeLens, skidMaterial;
     float lampAngle;
+    const float PopupAngle = -20f, BeamPitch = 7f;
     bool lightsOn = true;
     public bool LightsOn => lightsOn;
 
@@ -156,13 +157,13 @@ public sealed class CarPresentation : MonoBehaviour
             pods[i]=Group("Headlight lid hinge",exterior); pods[i].localPosition=new Vector3(x,.76f,1.27f);
             Box(pods[i],"Popup lid",new Vector3(0,.045f,.23f),new Vector3(.43f,.045f,.46f),paint);
             Box(pods[i],"Moving lamp housing",new Vector3(0,-.025f,.29f),new Vector3(.40f,.14f,.33f),dark);
-            Box(pods[i],"Headlight lens",new Vector3(0,-.025f,.462f),new Vector3(.34f,.11f,.025f),lens);
+            Box(pods[i],"Headlight lens",new Vector3(0,-.018f,.462f),new Vector3(.34f,.115f,.025f),lens,new Vector3(-PopupAngle,0,0));
             Box(exterior,"Lamp recess",new Vector3(x,.715f,1.56f),new Vector3(.42f,.035f,.36f),dark);
             var go=new GameObject("Headlight"); go.transform.SetParent(pods[i],false);
-            go.transform.localPosition=new Vector3(0,-.025f,.48f); go.transform.localRotation=Quaternion.Euler(16,0,0);
+            go.transform.localPosition=new Vector3(0,-.018f,.51f); go.transform.localRotation=Quaternion.Euler(BeamPitch,i==0 ? -5 : 5,0);
             lamps[i]=go.AddComponent<Light>(); lamps[i].type=LightType.Spot;
-            lamps[i].color=new Color(1,.86f,.64f); lamps[i].range=52; lamps[i].spotAngle=50;
-            lamps[i].innerSpotAngle=30; lamps[i].intensity=320; lamps[i].shadows=LightShadows.Soft;
+            lamps[i].color=new Color(1,.90f,.74f); lamps[i].range=65; lamps[i].spotAngle=72;
+            lamps[i].innerSpotAngle=35; lamps[i].intensity=155; lamps[i].shadows=LightShadows.Soft;
         }
         for (int i=0;i<2;i++) { smoke[i]=MakeSmoke(i==0 ? -.75f : .75f); trails[i]=MakeTrail(); }
     }
@@ -202,13 +203,13 @@ public sealed class CarPresentation : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.H)) lightsOn=!lightsOn;
         brakeLens.SetColor("_EmissionColor",new Color(1,.018f,.005f) *
             (drive.BrakeLightsOn ? 3.5f : lightsOn ? .32f : .035f));
-        lens.SetColor("_EmissionColor",lightsOn ? new Color(1,.78f,.42f)*2 : Color.black);
+        lens.SetColor("_EmissionColor",lightsOn ? new Color(1,.88f,.65f)*1.15f : Color.black);
         lens.color=lightsOn ? new Color(1,.88f,.60f) : new Color(.18f,.18f,.16f);
-        lampAngle=Mathf.MoveTowards(lampAngle,lightsOn ? -28 : 0,Time.deltaTime*120);
+        lampAngle=Mathf.MoveTowards(lampAngle,lightsOn ? PopupAngle : 0,Time.deltaTime*120);
         for (int i=0;i<2;i++)
         {
             pods[i].localRotation=Quaternion.Euler(lampAngle,0,0);
-            lamps[i].transform.localRotation=Quaternion.Euler(23-lampAngle,0,0);
+            lamps[i].transform.localRotation=Quaternion.Euler(-lampAngle,0,0) * Quaternion.Euler(BeamPitch,i==0 ? -5 : 5,0);
             lamps[i].enabled=lightsOn;
         }
         float forward=Vector3.Dot(drive.WorldVelocity,transform.forward);
@@ -345,4 +346,5 @@ public sealed class CarPresentation : MonoBehaviour
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
     }
 }
+
 

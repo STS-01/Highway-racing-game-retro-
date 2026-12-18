@@ -61,7 +61,7 @@ public sealed class DriveHud : MonoBehaviour
         GUI.Label(new Rect(210,162,160,28),radio && radio.clip ? "" : "No track",label);
         GUI.Label(new Rect(30,198,340,24),$"LIGHTS: {(visual && visual.LightsOn ? "ON" : "OFF")} (H)   ROAD: DRY",label);
         GUI.Label(new Rect(30,222,340,24),$"LINE: {(course && course.GuideVisible ? "ON" : "OFF")} (L)",label);
-        Rect badge = new Rect(width - 276, 58, 260, 76);
+        Rect badge = new Rect(width - 276, 58, 260, 120);
         GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, false);
         Color previousColor = GUI.color;
         GUI.color = new Color(.10f,.13f,.18f);
@@ -74,11 +74,20 @@ public sealed class DriveHud : MonoBehaviour
         GUI.Label(new Rect(badge.x + 16, 65, 238, 30),
             drive.Handbrake > .15f ? "REAR LOCK ACTIVE" : drive.IsDrifting ? "AWD DRIFT ACTIVE" : "RALLY AWD", modeTitle);
         GUI.Label(new Rect(badge.x + 16, 99, 238, 24), drive.Handbrake > .15f ? "Rear lock / Front drive" : "Front 45% / Rear 55%", modeHint);
+        string handling = drive.Oversteer > .35f && drive.Oversteer >= drive.Understeer ? "OVERSTEER"
+            : drive.Understeer > .35f ? "UNDERSTEER" : "BALANCED";
+        GUI.color = handling == "OVERSTEER" ? new Color(.30f,.85f,1f)
+            : handling == "UNDERSTEER" ? new Color(1f,.68f,.30f) : Color.white;
+        GUI.Label(new Rect(badge.x + 16,123,238,25),handling,modeHint);
+        GUI.color = previousColor;
+        GUI.Label(new Rect(badge.x + 16,146,238,22),
+            $"Tire slip   F {drive.FrontSlipDegrees:0}°   R {drive.RearSlipDegrees:0}°",modeHint);
         GUI.Label(new Rect(width-245,16,220,36),"TOUGE // TEST RUN",heading);
         GUI.Label(new Rect(18,286,480,26),"WASD / Arrows   Space Handbrake   C Camera   RMB Orbit",label);
         GUI.matrix = old;
     }
 }
+
 
 
 
