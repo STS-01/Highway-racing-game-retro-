@@ -5,10 +5,11 @@ public sealed class DriveController : MonoBehaviour
 {
     public float maxSpeed = 130f / 3.6f;
     public float acceleration = 7.5f, brakeStrength = 5.5f;
-    public float handbrakeGrip = .7f, handbrakeDeceleration = .35f;
+    public float frontTorqueShare = .45f, handbrakeDeceleration = 1.8f;
     public float steeringResponse = 22f;
     public float driftAssist = 1f;
-    public float tireGrip = 5.8f, driftGrip = 1.4f;
+    public float frontTireGrip = 4.1f, rearTireGrip = 4.6f;
+    [Range(.15f,1f)] public float lockedRearGrip = .32f;
     public float Handbrake => handbrake;
     public Transform bodyVisual;
     public Camera followCamera;
@@ -93,7 +94,7 @@ public sealed class DriveController : MonoBehaviour
         float longitudinal = Vector3.Dot(velocity, forward);
         float previousLongitudinal = longitudinal;
         shiftTime = Mathf.Max(0, shiftTime - dt);
-        float wheelRpm = Mathf.Max(0, longitudinal) / (2 * Mathf.PI * .39f) * 60;
+        float wheelRpm = Mathf.Max(0, longitudinal) / (2 * Mathf.PI * .34f) * 60;
         float gearRpm = wheelRpm * Ratios[gear - 1] * 6.8f;
         if (shiftTime <= 0)
         {
@@ -124,46 +125,73 @@ public sealed class DriveController : MonoBehaviour
             }
         }
         else { reverseTime = 0; longitudinal = Mathf.MoveTowards(longitudinal, 0, .85f * dt); }
-        longitudinal = Mathf.MoveTowards(longitudinal, 0, handbrakeDeceleration * handbrake * dt);
-        // Gravity projected along the road. Keep the effect modest for arcade handling.
+        float requestedDrive = (longitudinal - previousLongitudinal) / dt;
+        float grade = 0;
         if (Mathf.Abs(previousLongitudinal) > .25f || throttle > 0 || brake > 0)
-            longitudinal += Mathf.Clamp(24 * Vector3.Dot(groundNormal, forward), -12, 12) * dt;
+            grade = Mathf.Clamp(24 * Vector3.Dot(groundNormal, forward), -12, 12);
         float blend = 1 - Mathf.Exp(-8 * dt);
         longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,
-            Mathf.Clamp((longitudinal - previousLongitudinal) / dt, -20, 20), blend);
-        velocity += forward * (longitudinal - Vector3.Dot(velocity, forward));
+            Mathf.Clamp(requestedDrive + grade, -20, 20), blend);
         Vector3 beforeTires = velocity;
-        float speedNow = velocity.magnitude;
-        if (speedNow > .05f)
+        // Four contact patches share the engine and service brakes. The handbrake
+        // releases rear drive and reduces rear grip while the front axle can pull.
+        float sub = dt / 4;
+        for (int i = 0; i < 4; i++)
         {
-            bool reversing = Vector3.Dot(velocity, transform.forward) < -.5f;
-            float heading = transform.eulerAngles.y;
-            float travel = Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg;
-            float slip = Mathf.DeltaAngle(heading + (reversing ? 180 : 0), travel) * Mathf.Deg2Rad;
-            float grip = Mathf.Lerp(tireGrip, driftGrip, handbrake);
-            float signedForward = Vector3.Dot(velocity, transform.forward);
-            float lowSpeedYaw = signedForward / 2.44f * Mathf.Tan(steering * .90f);
-            float yawLimit = Mathf.Min(2.2f, tireGrip / Mathf.Max(speedNow, 4) * 1.35f + .25f);
-            float requestedYaw = Mathf.Clamp(lowSpeedYaw, -yawLimit, yawLimit)
-                * (1 + handbrake * .85f);
-            float counter = Mathf.Clamp01(steering * Mathf.Sign(slip));
-            requestedYaw += Mathf.Clamp(slip * 1.7f, -1.8f, 1.8f) * driftAssist
-                * Mathf.Lerp(.35f, 1f, counter) * Mathf.Clamp01(speedNow / 7);
-            yawRate = Mathf.MoveTowards(yawRate, Mathf.Clamp(requestedYaw,-2.6f,2.6f), dt * 7f);
-            float turn = yawRate * dt;
-            transform.Rotate(0, turn * Mathf.Rad2Deg, 0, Space.World);
-            if (speedNow < 4)
+            forward = transform.forward; right = transform.right;
+            float f = Vector3.Dot(velocity,forward), lateral = Vector3.Dot(velocity,right);
+            float speed = velocity.magnitude;
+            float dynamic = Mathf.SmoothStep(0,1,Mathf.InverseLerp(3,8,speed))
+                * Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,3,f));
+            float steerAngle = steering * Mathf.Lerp(.90f,.40f,Mathf.InverseLerp(5,33,speed));
+            float frontShare = brake > 0 ? .62f : Mathf.Lerp(Mathf.Clamp01(frontTorqueShare),1,handbrake);
+            Vector3 force = Vector3.zero;
+            float moment = 0;
+            for (int wheel = 0; wheel < 4; wheel++)
             {
-                // At parking speeds the wheels turn the direction of travel too.
-                velocity = Quaternion.AngleAxis(turn * Mathf.Rad2Deg * (1-speedNow/4), Vector3.up) * velocity;
+                bool front = wheel < 2;
+                float x = wheel % 2 == 0 ? -.75f : .75f;
+                float z = front ? 1.10f : -1.10f;
+                float angle = front ? steerAngle : 0;
+                float cos = Mathf.Cos(angle), sin = Mathf.Sin(angle);
+                float wheelForward = f - yawRate * x;
+                float wheelSide = lateral + yawRate * z;
+                float tireForward = wheelForward * cos + wheelSide * sin;
+                float tireSide = wheelSide * cos - wheelForward * sin;
+                float load = front ? 1 - requestedDrive * .025f : 1 + requestedDrive * .025f;
+                load *= 1 - Mathf.Clamp(lateralAcceleration * Mathf.Sign(x) * .018f,-.15f,.15f);
+                float grip = (front ? frontTireGrip : rearTireGrip) * Mathf.Clamp(load,.75f,1.25f);
+                if (!front) grip *= Mathf.Lerp(1,lockedRearGrip,handbrake);
+                grip = Mathf.Max(.1f,grip);
+                float driveForce = requestedDrive * (front ? frontShare : 1-frontShare) * .5f;
+                if (!front && Mathf.Abs(f) > .3f)
+                    driveForce -= Mathf.Sign(f) * handbrakeDeceleration * handbrake * .5f;
+                // A tire has a finite combined braking, acceleration and cornering budget.
+                driveForce = Mathf.Clamp(driveForce,-grip,grip);
+                float sideLimit = Mathf.Sqrt(Mathf.Max(0,grip*grip-driveForce*driveForce));
+                float slip = Mathf.Atan2(tireSide,Mathf.Max(Mathf.Abs(tireForward),3));
+                float sideForce = sideLimit > .001f
+                    ? -sideLimit * (float)System.Math.Tanh((front ? 30f : 36f) * slip / sideLimit) : 0;
+                float localX = driveForce*sin + sideForce*cos;
+                float localZ = driveForce*cos - sideForce*sin;
+                force += right*localX + forward*localZ;
+                moment += z*localX - x*localZ;
             }
-            float newHeading = transform.eulerAngles.y + (reversing ? 180 : 0);
-            float velocityHeading = Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg;
-            float maxTurn = grip / Mathf.Max(speedNow, 4) * dt * Mathf.Rad2Deg;
-            float corrected = Mathf.MoveTowardsAngle(velocityHeading, newHeading, maxTurn);
-            velocity = Quaternion.Euler(0,corrected,0) * Vector3.forward * speedNow;
+            float slowYaw = f / 2.20f * Mathf.Tan(steerAngle);
+            float bodyHeading = transform.eulerAngles.y;
+            float travelHeading = speed > .1f ? Mathf.Atan2(velocity.x,velocity.z)*Mathf.Rad2Deg : bodyHeading;
+            float slipAngle = Mathf.DeltaAngle(bodyHeading,travelHeading)*Mathf.Deg2Rad;
+            float recovery = Mathf.Clamp01((Mathf.Abs(slipAngle)-.12f)*2.8f);
+            float assist = Mathf.Clamp(slipAngle*3.2f,-2.5f,2.5f) * recovery * driftAssist;
+            float yawAccel = moment / 1.50f - yawRate*.55f + assist;
+            yawRate = Mathf.Clamp(yawRate + (dynamic*yawAccel + (1-dynamic)*(slowYaw-yawRate)*10)*sub,-2.4f,2.4f);
+            float lowSpeedDrive = requestedDrive;
+            if (Mathf.Abs(f) > .3f) lowSpeedDrive -= Mathf.Sign(f)*handbrakeDeceleration*handbrake;
+            velocity += (force*dynamic + forward*lowSpeedDrive*(1-dynamic) + forward*grade)*sub;
+            float turn = yawRate*sub;
+            velocity = Quaternion.AngleAxis(turn*(1-dynamic)*Mathf.Rad2Deg,Vector3.up)*velocity;
+            transform.Rotate(0,turn*Mathf.Rad2Deg,0,Space.World);
         }
-        else yawRate = Mathf.MoveTowards(yawRate,0,dt*7);
         velocity.y = 0;
         float lateralNow = Vector3.Dot((velocity - beforeTires) / dt, transform.right);
         lateralAcceleration = Mathf.Lerp(lateralAcceleration, Mathf.Clamp(lateralNow, -13, 13), blend);
@@ -312,6 +340,7 @@ public sealed class DriveController : MonoBehaviour
         }
     }
 }
+
 
 
 

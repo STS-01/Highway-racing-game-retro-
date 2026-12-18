@@ -66,13 +66,14 @@ public sealed class DrivingCamera : MonoBehaviour
         else
         {
             // Hood view sits behind the popups with the hood in frame.
-            Vector3 offset = mode == 1 ? new Vector3(0,1.08f,.24f)
+            Vector3 offset = mode == 1 ? new Vector3(0,1.10f,.20f)
                 : mode == 2 ? new Vector3(0,.62f,1.94f) : new Vector3(-.34f,1.10f,.02f);
-            Quaternion tilt = mode == 1 ? Quaternion.Euler(7,0,0) : Quaternion.identity;
+            Quaternion tilt = mode == 1 ? Quaternion.Euler(1.5f,0,0) : Quaternion.identity;
             transform.SetPositionAndRotation(target.TransformPoint(offset), target.rotation * tilt);
         }
-        if (view && drive) view.fieldOfView = Mathf.Lerp(mode == 1 ? 68 : 75, mode == 1 ? 73 : 82, Mathf.Clamp01(drive.Speed / drive.maxSpeed));
+        if (view && drive) view.fieldOfView = Mathf.Lerp(mode == 1 ? 72 : 75, mode == 1 ? 76 : 82, Mathf.Clamp01(drive.Speed / drive.maxSpeed));
     }
 }
+
 
 

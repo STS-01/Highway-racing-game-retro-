@@ -9,13 +9,11 @@ public sealed class DriveHud : MonoBehaviour
     string result;
     AudioSource radio;
     CarPresentation visual;
-    TougeWeather weather;
     CourseDetails course;
     GUIStyle label, heading, panel, modeTitle, modeHint;
     void Start()
     {
         visual = GetComponent<CarPresentation>();
-        weather = FindFirstObjectByType<TougeWeather>();
         course = FindFirstObjectByType<CourseDetails>();
         radio = gameObject.AddComponent<AudioSource>();
         radio.playOnAwake = false; radio.loop = true; radio.volume = .45f;
@@ -61,7 +59,7 @@ public sealed class DriveHud : MonoBehaviour
         if (result != null) GUI.Label(new Rect(30,120,335,32),result,heading);
         if (GUI.Button(new Rect(30,160,172,32),radioOn ? "RADIO: ON (R)" : "RADIO: OFF (R)")) ToggleRadio();
         GUI.Label(new Rect(210,162,160,28),radio && radio.clip ? "" : "No track",label);
-        GUI.Label(new Rect(30,198,340,24),$"LIGHTS: {(visual && visual.LightsOn ? "ON" : "OFF")} (H)   RAIN: {(weather && weather.RainOn ? "ON" : "OFF")} (N)",label);
+        GUI.Label(new Rect(30,198,340,24),$"LIGHTS: {(visual && visual.LightsOn ? "ON" : "OFF")} (H)   ROAD: DRY",label);
         GUI.Label(new Rect(30,222,340,24),$"LINE: {(course && course.GuideVisible ? "ON" : "OFF")} (L)",label);
         Rect badge = new Rect(width - 276, 58, 260, 76);
         GUI.DrawTexture(badge, Texture2D.whiteTexture, ScaleMode.StretchToFill, false);
@@ -74,12 +72,13 @@ public sealed class DriveHud : MonoBehaviour
         GUI.DrawTexture(new Rect(badge.x + 2, badge.y + 2, 5, badge.height - 4), Texture2D.whiteTexture);
         GUI.color = previousColor;
         GUI.Label(new Rect(badge.x + 16, 65, 238, 30),
-            drive.IsDrifting ? "DRIFT ACTIVE" : "CLASSIC HANDLING", modeTitle);
-        GUI.Label(new Rect(badge.x + 16, 99, 238, 24), "Drift assist enabled", modeHint);
+            drive.IsDrifting ? "AWD DRIFT ACTIVE" : "RALLY AWD", modeTitle);
+        GUI.Label(new Rect(badge.x + 16, 99, 238, 24), drive.Handbrake > .15f ? "Rear brake / Front drive" : "Front 45% / Rear 55%", modeHint);
         GUI.Label(new Rect(width-245,16,220,36),"TOUGE // TEST RUN",heading);
         GUI.Label(new Rect(18,286,480,26),"WASD / Arrows   Space Drift   C Camera   RMB Orbit",label);
         GUI.matrix = old;
     }
 }
+
 
 

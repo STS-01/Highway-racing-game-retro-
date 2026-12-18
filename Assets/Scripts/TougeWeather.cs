@@ -3,13 +3,9 @@ using UnityEngine.Rendering;
 
 public sealed class TougeWeather : MonoBehaviour
 {
-    ParticleSystem rain;
     Material sky;
     Cubemap skyMap;
     static Material particleMaterial;
-    PrototypeWorld world;
-    float wet = 1;
-    public bool RainOn { get; private set; } = true;
 
     public static Material ParticleMaterial()
     {
@@ -68,8 +64,8 @@ public sealed class TougeWeather : MonoBehaviour
                 float u = 2*(x+.5f)/size-1, v = 1-2*(y+.5f)/size;
                 Vector3 d = FaceDirection(face,u,v);
                 float height = Mathf.Clamp01(d.y);
-                Color horizon = new Color(.16f,.21f,.30f);
-                Color zenith = new Color(.018f,.028f,.085f);
+                Color horizon = new Color(.26f,.33f,.45f);
+                Color zenith = new Color(.045f,.065f,.15f);
                 Color c = Color.Lerp(horizon,zenith,Mathf.Pow(height,.55f));
                 if (d.y < 0) c = Color.Lerp(horizon,new Color(.025f,.035f,.055f),Mathf.Clamp01(-d.y*3));
                 float cloud = Mathf.PerlinNoise(d.x*7+d.y*2+31,d.z*7+d.y*3+17)*.7f
@@ -102,39 +98,8 @@ public sealed class TougeWeather : MonoBehaviour
 
     void Start()
     {
-        world = GetComponent<PrototypeWorld>();
         MakeSky();
-        var go = new GameObject("Rain"); go.transform.SetParent(transform,false);
-        go.transform.localRotation = Quaternion.Euler(90,0,0);
-        rain = go.AddComponent<ParticleSystem>();
-        var main = rain.main; main.loop = true; main.startLifetime = 1.45f;
-        main.startSpeed = new ParticleSystem.MinMaxCurve(23,29); main.startSize = .025f;
-        main.startColor = new Color(.60f,.70f,.86f,.48f);
-        main.maxParticles = 4000; main.simulationSpace = ParticleSystemSimulationSpace.World;
-        var shape = rain.shape; shape.shapeType = ParticleSystemShapeType.Box;
-        shape.scale = new Vector3(75,75,26);
-        var emission = rain.emission; emission.rateOverTime = 1000;
-        var renderer = go.GetComponent<ParticleSystemRenderer>();
-        renderer.sharedMaterial = ParticleMaterial();
-        renderer.renderMode = ParticleSystemRenderMode.Stretch; renderer.lengthScale = 8;
-        renderer.velocityScale = .012f;
-        rain.Play();
-    }
-
-    void Update()
-    {
-        if (Input.GetKeyDown(KeyCode.N))
-        {
-            RainOn = !RainOn;
-            if (RainOn) rain.Play(); else rain.Stop();
-        }
-        if (Camera.main && rain) rain.transform.position = Camera.main.transform.position + Vector3.up*12;
-        wet = Mathf.MoveTowards(wet, RainOn ? 1 : 0, Time.deltaTime * .22f);
-        if (world) world.SetWetness(wet);
-        RenderSettings.fogColor = Color.Lerp(new Color(.12f,.16f,.24f),new Color(.18f,.22f,.30f),wet);
-        RenderSettings.fogDensity = Mathf.Lerp(.0015f,.0032f,wet);
-        RenderSettings.ambientLight = Color.Lerp(new Color(.065f,.075f,.11f),new Color(.085f,.095f,.13f),wet);
-        if (sky) sky.SetFloat("_Exposure",Mathf.Lerp(1.2f,.83f,wet));
+        if (sky) sky.SetFloat("_Exposure",1.05f);
     }
 
     void OnDestroy()
@@ -144,5 +109,6 @@ public sealed class TougeWeather : MonoBehaviour
         if (skyMap) Destroy(skyMap);
     }
 }
+
 
 

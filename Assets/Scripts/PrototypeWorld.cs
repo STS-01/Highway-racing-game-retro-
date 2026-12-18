@@ -17,19 +17,6 @@ public sealed class PrototypeWorld : MonoBehaviour
     Material[] pineShades;
     Material rock;
     Mesh rockMesh;
-    float lastWetness = -1;
-    MeshRenderer puddles;
-
-    public void SetWetness(float wet)
-    {
-        if (!asphalt || Mathf.Abs(wet - lastWetness) < .002f) return;
-        lastWetness = wet;
-        asphalt.color = Color.Lerp(Color.white,new Color(.68f,.73f,.80f),wet);
-        float smooth = Mathf.Lerp(.30f,.88f,wet);
-        asphalt.SetFloat("_Smoothness",smooth);
-        asphalt.SetFloat("_Glossiness",smooth);
-        if (puddles) puddles.enabled = wet > .08f;
-    }
     const float Bucket = 32;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -68,7 +55,6 @@ public sealed class PrototypeWorld : MonoBehaviour
         MakeTerrain();
         MakeForest();
         MakeRoad();
-        MakePuddles();
         var details = gameObject.AddComponent<CourseDetails>();
         details.Build(route);
         MakeCar();
@@ -78,18 +64,20 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     void MakeRoute()
     {
-        // Match the Godot route in Unity's +Z-forward coordinate system.
-        float[,] radii = { {32,39,30,35}, {36,31,34,41} };
+        // Compact switchbacks keep the road moving across the mountain.
+        float[,] radii = { {15,18,13,16}, {16,14,17,15} };
         float[,] traverses = { {420,520,390,620,1200}, {550,370,610,440,1300} };
-        const float ramp = .12f;
+        const float shortRadius = 9.5f, connector = 18f, ramp = .12f;
         float straightTotal = 0, turnTotal = 0;
         for (int cluster = 0; cluster < 2; cluster++)
         for (int row = 0; row < 5; row++)
         {
             straightTotal += traverses[cluster,row];
-            if (row < 4) turnTotal += Mathf.PI * radii[cluster,row] / (1-ramp);
+            if (row < 4) turnTotal += Mathf.PI*radii[cluster,row]/(1-ramp);
+            if (row == 1 || row == 3 || row == 4)
+                turnTotal += 2*Mathf.PI*shortRadius/(1-ramp) + connector;
         }
-        float scale = (5000 - turnTotal) / straightTotal;
+        float scale = (5000-turnTotal)/straightTotal;
         float distance = 0;
         Vector3 pos = Vector3.zero;
         route.Add(pos);
@@ -97,46 +85,67 @@ public sealed class PrototypeWorld : MonoBehaviour
         for (int cluster = 0; cluster < 2; cluster++)
         for (int row = 0; row < 5; row++)
         {
-            float heading = row % 2 == 0 ? 0 : Mathf.PI;
-            float length = traverses[cluster,row] * scale;
-            int count = Mathf.CeilToInt(length / 4);
-            float step = length / count, sum = 0, weights = 0;
-            for (int j = 0; j < count; j++)
+            float heading = row%2 == 0 ? 0 : Mathf.PI;
+            float sign = row%2 == 0 ? 1 : -1;
+            float length = traverses[cluster,row]*scale;
+            if (row == 1 || row == 3 || row == 4)
             {
-                float along = (j+.5f)*step;
-                float envelope = SmoothRange(0,20,along) * SmoothRange(0,20,length-along);
-                sum += Mathf.Sin(RouteWave(along,segment,envelope)); weights += envelope;
+                AppendStraight(length*.45f,heading,segment++,ref pos,ref distance);
+                AppendTurn(shortRadius,heading,sign,ref pos,ref distance);
+                float reverseHeading = heading + sign*Mathf.PI;
+                int count = Mathf.CeilToInt(connector/2);
+                for (int j = 0; j < count; j++)
+                    AppendRoute(ref pos,ref distance,reverseHeading,connector/count);
+                AppendTurn(shortRadius,reverseHeading,-sign,ref pos,ref distance);
+                AppendStraight(length*.55f,heading,segment++,ref pos,ref distance);
             }
-            float mean = sum / Mathf.Max(weights,1);
-            for (int j = 0; j < count; j++)
-            {
-                float along = (j+.5f)*step;
-                float envelope = SmoothRange(0,20,along) * SmoothRange(0,20,length-along);
-                float wave = RouteWave(along,segment,envelope);
-                float angle = heading + Mathf.Asin(Mathf.Clamp(Mathf.Sin(wave)-mean*envelope,-.95f,.95f));
-                AppendRoute(ref pos,ref distance,angle,step);
-            }
-            segment++;
-            if (row == 4) continue;
-            length = Mathf.PI * radii[cluster,row] / (1-ramp);
-            count = Mathf.CeilToInt(length/4); step = length/count;
-            for (int j = 0; j < count; j++)
-            {
-                float t = (j+.5f)/count;
-                float fraction = t < ramp ? t*t/(2*ramp*(1-ramp))
-                    : t > 1-ramp ? 1-(1-t)*(1-t)/(2*ramp*(1-ramp)) : (t-ramp*.5f)/(1-ramp);
-                float angle = heading + (row % 2 == 0 ? 1 : -1)*Mathf.PI*fraction;
-                AppendRoute(ref pos,ref distance,angle,step);
-            }
-            segment++;
+            else AppendStraight(length,heading,segment++,ref pos,ref distance);
+            if (row < 4) AppendTurn(radii[cluster,row],heading,sign,ref pos,ref distance);
         }
         routeBounds = new Bounds(route[0],Vector3.zero);
         foreach (Vector3 p in route) routeBounds.Encapsulate(p);
     }
+
+    void AppendStraight(float length, float heading, int segment, ref Vector3 pos, ref float distance)
+    {
+        int count = Mathf.CeilToInt(length/4);
+        float step = length/count, sum = 0, weights = 0;
+        for (int j = 0; j < count; j++)
+        {
+            float along = (j+.5f)*step;
+            float envelope = SmoothRange(0,20,along)*SmoothRange(0,20,length-along);
+            sum += Mathf.Sin(RouteWave(along,segment,envelope)); weights += envelope;
+        }
+        float mean = sum/Mathf.Max(weights,1);
+        for (int j = 0; j < count; j++)
+        {
+            float along = (j+.5f)*step;
+            float envelope = SmoothRange(0,20,along)*SmoothRange(0,20,length-along);
+            float wave = RouteWave(along,segment,envelope);
+            float angle = heading + Mathf.Asin(Mathf.Clamp(Mathf.Sin(wave)-mean*envelope,-.95f,.95f));
+            AppendRoute(ref pos,ref distance,angle,step);
+        }
+    }
+
+    void AppendTurn(float radius, float heading, float sign, ref Vector3 pos, ref float distance)
+    {
+        const float ramp = .12f;
+        float length = Mathf.PI*radius/(1-ramp);
+        int count = Mathf.CeilToInt(length/1.5f);
+        float step = length/count;
+        for (int j = 0; j < count; j++)
+        {
+            float t = (j+.5f)/count;
+            float fraction = t < ramp ? t*t/(2*ramp*(1-ramp))
+                : t > 1-ramp ? 1-(1-t)*(1-t)/(2*ramp*(1-ramp)) : (t-ramp*.5f)/(1-ramp);
+            AppendRoute(ref pos,ref distance,heading+sign*Mathf.PI*fraction,step);
+        }
+    }
+
     Bounds routeBounds;
     static float SmoothRange(float a, float b, float x) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,x));
     static float RouteWave(float along, int segment, float envelope) => envelope *
-        (.48f*Mathf.Sin(along/(21+3*Mathf.Sin(segment))+segment) + .12f*Mathf.Sin(along/11+segment*.7f));
+        (.22f*Mathf.Sin(along/(21+3*Mathf.Sin(segment))+segment) + .07f*Mathf.Sin(along/11+segment*.7f));
     void AppendRoute(ref Vector3 pos, ref float distance, float angle, float step)
     {
         float s = distance + step*.5f;
@@ -448,36 +457,6 @@ public sealed class PrototypeWorld : MonoBehaviour
         BuildGuardrail(1);
     }
 
-    void MakePuddles()
-    {
-        var random = new System.Random(614);
-        var verts = new List<Vector3>();
-        var tris = new List<int>();
-        for (int i = 3; i < route.Count-3; i += random.Next(2,7))
-        {
-            Vector3 forward = (route[i+1]-route[i-1]).normalized;
-            Vector3 side = Vector3.Cross(Vector3.up,forward).normalized;
-            float offset = (random.Next(2) == 0 ? -1 : 1) * (1.1f+(float)random.NextDouble()*1.5f);
-            Vector3 center = route[i] + side*offset + Vector3.up*.095f;
-            float length = .45f+(float)random.NextDouble()*1.3f;
-            float width = .12f+(float)random.NextDouble()*.28f;
-            int start = verts.Count;
-            verts.Add(center);
-            const int edges = 9;
-            for (int j = 0; j < edges; j++)
-            {
-                float angle = j*Mathf.PI*2/edges, jitter = .78f+(float)random.NextDouble()*.22f;
-                verts.Add(center + (side*Mathf.Cos(angle)*width + forward*Mathf.Sin(angle)*length)*jitter);
-            }
-            for (int j = 0; j < edges; j++)
-                tris.AddRange(new[] {start,start+1+(j+1)%edges,start+1+j});
-        }
-        var mesh = new Mesh { name = "Rain pools", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-        mesh.SetVertices(verts); mesh.SetTriangles(tris,0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
-        var water = Surface(new Color(.10f,.13f,.17f),.96f);
-        puddles = MeshObject("Wet road pools",mesh,water).GetComponent<MeshRenderer>();
-    }
-
     void BuildShoulder(float sign)
     {
         var verts = new List<Vector3>(); var tris = new List<int>();
@@ -620,7 +599,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         normal.SetPixels(normals); normal.Apply(true);
         color.wrapMode = normal.wrapMode = TextureWrapMode.Repeat;
         color.anisoLevel = normal.anisoLevel = 8;
-        var mat = Surface(Color.white, .58f);
+        var mat = Surface(Color.white, .34f);
         mat.SetTexture("_BaseMap", color); mat.SetTexture("_MainTex", color);
         mat.SetTexture("_BumpMap", normal); mat.SetFloat("_BumpScale", .7f);
         mat.EnableKeyword("_NORMALMAP");
@@ -662,9 +641,9 @@ public sealed class PrototypeWorld : MonoBehaviour
     void MakeLighting()
     {
         RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = new Color(.18f,.22f,.30f); RenderSettings.fogDensity = .0032f;
+        RenderSettings.fogColor = new Color(.25f,.30f,.40f); RenderSettings.fogDensity = .0018f;
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(.075f,.085f,.12f);
+        RenderSettings.ambientLight = new Color(.22f,.24f,.30f);
         RenderSettings.reflectionIntensity = 0;
         RenderSettings.sun = null;
         foreach (var light in FindObjectsByType<Light>(FindObjectsSortMode.None))
@@ -673,5 +652,6 @@ public sealed class PrototypeWorld : MonoBehaviour
         if (cam) { cam.clearFlags = CameraClearFlags.Skybox; cam.backgroundColor = new Color(.035f,.045f,.08f); }
     }
 }
+
 
 
