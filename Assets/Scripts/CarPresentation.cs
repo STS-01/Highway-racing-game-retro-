@@ -562,29 +562,21 @@ public sealed class CarPresentation : MonoBehaviour
         if (exterior) foreach (var r in exterior.GetComponentsInChildren<Renderer>(true)) r.enabled=!hideCar;
         foreach (var m in mounts) if (m) m.gameObject.SetActive(!hideCar);
     }
-    // Evaluate the same damped suspension travel in the tilted chassis'
-    // local frame. A vertical world ray locates the road, then the height
-    // is converted to chassis space so bank/roll isn't counted twice.
+    // Use the same contact samples that establish the body support plane.
+    // Keeping the wheel travel in the tilted body frame avoids applying
+    // the slope twice or using contradictory short raycasts at the edge.
     public void UpdateWheelSuspension(float dt)
     {
-        if (!body || !drive) return;
-        for (int i=0;i<4;i++)
+        if(!body || !drive) return;
+        for(int i=0;i<4;i++)
         {
-            if (!mounts[i]) continue;
-            Vector3 p = mounts[i].localPosition;
-            Vector3 anchor = body.TransformPoint(new Vector3(p.x,TireRadius,p.z));
-            Vector3 origin = anchor + Vector3.up*.61f;
-            int count = Physics.RaycastNonAlloc(origin,Vector3.down,groundHits,1.6f,~0,QueryTriggerInteraction.Ignore);
-            float nearest = float.MaxValue, target = .21f;
-            for (int j=0;j<count;j++)
-            {
-                var hit = groundHits[j];
-                if (!hit.collider || drive.OwnsCollider(hit.collider) || hit.normal.y < .5f || hit.distance >= nearest) continue;
-                nearest = hit.distance;
-                target = Mathf.Clamp(body.InverseTransformPoint(hit.point).y+TireRadius,.17f,.47f);
-            }
-            p.y = Mathf.Lerp(p.y,target,1-Mathf.Exp(-18*dt));
-            mounts[i].localPosition = p;
+            if(!mounts[i]) continue;
+            Vector3 p=mounts[i].localPosition;
+            float target=.21f;
+            if(drive.TryGetWheelGround(i,out Vector3 point))
+                target=Mathf.Clamp(body.InverseTransformPoint(point).y+TireRadius,.17f,.47f);
+            p.y=Mathf.Lerp(p.y,target,1-Mathf.Exp(-18*dt));
+            mounts[i].localPosition=p;
         }
         UpdateContactShadow();
     }

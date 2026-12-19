@@ -49,12 +49,14 @@ public sealed class DriveController : MonoBehaviour
     float lateralAcceleration, longitudinalAcceleration;
     Quaternion slopeRotation = Quaternion.identity;
     Vector3 bodySpring, springVelocity;
-    float heave;
+    float heave, terrainRideOffset;
     float visualHeading, visualYawVelocity, railVisualContactTime;
     bool visualHeadingInitialized;
     CarPresentation presentation;
-    readonly RaycastHit[] wheelHits = new RaycastHit[16];
-    readonly float[] wheelHeights = { .34f, .34f, .34f, .34f };
+    readonly RaycastHit[] wheelHits = new RaycastHit[32];
+    readonly Vector3[] wheelGroundPoints = new Vector3[4];
+    readonly bool[] wheelGroundValid = new bool[4];
+    readonly float[] supportHeights = new float[4];
     Vector3 groundNormal = Vector3.up;
     static readonly float[] Ratios = { 3.60f, 2.35f, 1.72f, 1.34f, 1.08f, .88f };
 
@@ -443,43 +445,114 @@ public sealed class DriveController : MonoBehaviour
         return direction * allowed + remainder;
     }
 
+    // Only road, shoulder, terrain and the two paved stage areas may
+    // support the suspension. Guardrails/buildings must not tilt the car.
+    static bool IsDrivingSurface(Collider c)
+    {
+        if(!c) return false;
+        string n=c.name;
+        return n=="Asphalt" || n=="Gravel shoulder" || n=="Mountain terrain" ||
+            n=="Uphill start approach" || n=="Store parking" ||
+            n=="Finish approach" || n=="Finish parking surface";
+    }
+    public bool TryGetWheelGround(int index,out Vector3 point)
+    {
+        point=wheelGroundPoints[index];
+        return wheelGroundValid[index];
+    }
+    void SampleTerrain(float dt)
+    {
+        Vector3 normalSum=Vector3.zero;
+        int grounded=0;
+        float highestSupport=float.NegativeInfinity;
+        float axle=CarPresentation.VisualAxleHalf;
+        for(int i=0;i<4;i++)
+        {
+            float x=i%2==0 ? -.75f : .75f;
+            float z=i<2 ? axle : -axle;
+            Vector3 origin=transform.TransformPoint(new Vector3(x,2.1f,z));
+            int count=Physics.RaycastNonAlloc(origin,Vector3.down,wheelHits,4.6f,~0,QueryTriggerInteraction.Ignore);
+            float nearest=float.MaxValue; RaycastHit best=default;
+            for(int j=0;j<count;j++)
+            {
+                var h=wheelHits[j];
+                if(!IsDrivingSurface(h.collider) || h.normal.y<.24f || h.distance>=nearest) continue;
+                float relativeY=h.point.y-transform.position.y;
+                // A broader search catches a wheel dropped off the road,
+                // but ignore remote ground beneath an airborne car.
+                if(relativeY>1.42f || relativeY< -1.25f) continue;
+                nearest=h.distance;best=h;
+            }
+            wheelGroundValid[i]=nearest<float.MaxValue;
+            if(!wheelGroundValid[i]) continue;
+            wheelGroundPoints[i]=best.point;
+            supportHeights[i]=transform.InverseTransformPoint(best.point).y;
+            highestSupport=Mathf.Max(highestSupport,supportHeights[i]);
+            normalSum+=best.normal; grounded++;
+        }
+        if(!controller.isGrounded && highestSupport<-.60f)
+        {
+            grounded=0;
+            for(int i=0;i<4;i++) wheelGroundValid[i]=false;
+        }
+        if(grounded==0)
+        {
+            // Do not snap to world-up when probes briefly lose contact over
+            // a crest. Ease back only while genuinely unsupported.
+            groundNormal=Vector3.Slerp(groundNormal,Vector3.up,1-Mathf.Exp(-2.5f*dt));
+            slopeRotation=Quaternion.Slerp(slopeRotation,Quaternion.identity,1-Mathf.Exp(-2.5f*dt));
+            terrainRideOffset=Mathf.Lerp(terrainRideOffset,0,1-Mathf.Exp(-5*dt));
+            heave=0;
+            return;
+        }
+
+        Vector3 localSurface=transform.InverseTransformDirection(normalSum.normalized);
+        float dx=-localSurface.x/Mathf.Max(.24f,localSurface.y);
+        float dz=-localSurface.z/Mathf.Max(.24f,localSurface.y);
+        // Measure left/right and front/rear support height differences.
+        // Pairwise averages fit the plane through all four contacts; on
+        // uneven terrain they capture the transition even if the two
+        // individual surface normals are both almost vertical.
+        float cross=0,along=0; int crossCount=0,alongCount=0;
+        if(wheelGroundValid[0] && wheelGroundValid[1])
+        { cross+=(supportHeights[1]-supportHeights[0])/1.5f;crossCount++; }
+        if(wheelGroundValid[2] && wheelGroundValid[3])
+        { cross+=(supportHeights[3]-supportHeights[2])/1.5f;crossCount++; }
+        if(wheelGroundValid[0] && wheelGroundValid[2])
+        { along+=(supportHeights[0]-supportHeights[2])/(2*axle);alongCount++; }
+        if(wheelGroundValid[1] && wheelGroundValid[3])
+        { along+=(supportHeights[1]-supportHeights[3])/(2*axle);alongCount++; }
+        if(crossCount>0) dx=cross/crossCount;
+        if(alongCount>0) dz=along/alongCount;
+        Vector2 gradient=Vector2.ClampMagnitude(new Vector2(dx,dz),Mathf.Tan(50f*Mathf.Deg2Rad));
+        dx=gradient.x;dz=gradient.y;
+        Vector3 localNormal=new Vector3(-dx,1,-dz).normalized;
+        Vector3 measuredNormal=transform.TransformDirection(localNormal);
+        groundNormal=Vector3.Slerp(groundNormal,measuredNormal,1-Mathf.Exp(-14*dt)).normalized;
+        Quaternion slopeTarget=Quaternion.FromToRotation(Vector3.up,localNormal);
+        slopeRotation=Quaternion.Slerp(slopeRotation,slopeTarget,1-Mathf.Exp(-14*dt));
+        // Infer the support-plane height beneath the center of the car.
+        // Capsule contact alone can leave the chassis floating above a
+        // slope because its rounded underside touches uphill first.
+        float center=0;
+        for(int i=0;i<4;i++)
+        {
+            if(!wheelGroundValid[i]) continue;
+            float x=i%2==0 ? -.75f : .75f,z=i<2 ? axle : -axle;
+            center+=supportHeights[i]-dx*x-dz*z;
+        }
+        center/=grounded;
+        terrainRideOffset=Mathf.Lerp(terrainRideOffset,Mathf.Clamp(center+.025f,-.65f,.45f),1-Mathf.Exp(-12*dt));
+        // Small remaining suspension compliance, separate from the mean
+        // terrain elevation so a hill does not double-shift the chassis.
+        heave=Mathf.Clamp((center-terrainRideOffset)*.12f,-.035f,.035f);
+    }
+
     void LateUpdate()
     {
         if (!bodyVisual || Time.deltaTime <= 0) return;
         float dt = Mathf.Min(Time.deltaTime, .05f);
-        int grounded = 0;
-        Vector3 normalSum = Vector3.zero;
-        for (int i = 0; i < 4; i++)
-        {
-            float x = i % 2 == 0 ? -.75f : .75f;
-            float z = i < 2 ? 1.10f : -1.10f;
-            Vector3 origin = transform.TransformPoint(new Vector3(x, .95f, z));
-            int count = Physics.RaycastNonAlloc(origin, Vector3.down, wheelHits, 1.6f,
-                ~0, QueryTriggerInteraction.Ignore);
-            float nearest = float.MaxValue;
-            RaycastHit best = default;
-            for (int j = 0; j < count; j++)
-            {
-                var h = wheelHits[j];
-                if (!h.collider || h.collider.transform == transform || h.collider.transform.IsChildOf(transform)
-                    || h.normal.y < .5f || h.distance >= nearest) continue;
-                nearest = h.distance; best = h;
-            }
-            float targetHeight = .24f;
-            if (nearest < float.MaxValue)
-            {
-                targetHeight = Mathf.Clamp(transform.InverseTransformPoint(best.point).y + .34f, .20f, .50f);
-                normalSum += best.normal; grounded++;
-            }
-            wheelHeights[i] = Mathf.Lerp(wheelHeights[i], targetHeight, 1 - Mathf.Exp(-18 * dt));
-
-        }
-        if (grounded > 0) groundNormal = (normalSum / grounded).normalized;
-        else groundNormal = Vector3.up;
-        Vector3 localNormal = transform.InverseTransformDirection(groundNormal);
-        Quaternion slopeTarget = Quaternion.FromToRotation(Vector3.up, localNormal);
-        slopeRotation = Quaternion.Slerp(slopeRotation, slopeTarget, 1 - Mathf.Exp(-12 * dt));
-        heave = Mathf.Clamp(((wheelHeights[0]+wheelHeights[1]+wheelHeights[2]+wheelHeights[3]) * .25f - .34f) * .35f, -.05f, .05f);
+        SampleTerrain(dt);
         // Positive roll around local +Z leans the roof left in a right turn.
         float pitch = Mathf.Clamp(-longitudinalAcceleration * .005f, -.065f, .05f);
         float roll = Mathf.Clamp(lateralAcceleration * .006f, -.075f, .075f);
@@ -509,16 +582,20 @@ public sealed class DriveController : MonoBehaviour
         }
         bodySpring = Vector3.SmoothDamp(bodySpring, new Vector3(pitch, heave, roll),
             ref springVelocity, .19f, Mathf.Infinity, dt);
-        Quaternion bodyRotation = slopeRotation * Quaternion.Euler(0,visualYawOffset,0)
-            * Quaternion.Euler(bodySpring.x * Mathf.Rad2Deg,0,bodySpring.z * Mathf.Rad2Deg);
-        Vector3 pivot = new Vector3(0, .55f, 0);
-        bodyVisual.localRotation = bodyRotation;
-        bodyVisual.localPosition = pivot - bodyRotation * pivot + Vector3.up * bodySpring.y;
+        Quaternion visualLean=Quaternion.Euler(0,visualYawOffset,0)
+            * Quaternion.Euler(bodySpring.x*Mathf.Rad2Deg,0,bodySpring.z*Mathf.Rad2Deg);
+        Vector3 pivot=new Vector3(0,.55f,0);
+        bodyVisual.localRotation=slopeRotation*visualLean;
+        // Terrain tilt pivots about the support plane, while inertia lean
+        // still pivots about the sprung center of the chassis.
+        bodyVisual.localPosition=Vector3.up*(terrainRideOffset+bodySpring.y)
+            + slopeRotation*(pivot-visualLean*pivot);
         if (presentation) presentation.UpdateWheelSuspension(dt);
     }
 
     void OnControllerColliderHit(ControllerColliderHit hit)
     {
+        if (IsDrivingSurface(hit.collider) && hit.normal.y >= Mathf.Cos(controller.slopeLimit*Mathf.Deg2Rad)) return;
         if (Mathf.Abs(hit.normal.y) > .65f) return;
         bool rail = IsRail(hit.collider);
         if (rail) railVisualContactTime = .15f;

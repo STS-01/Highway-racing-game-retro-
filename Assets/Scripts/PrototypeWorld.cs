@@ -446,7 +446,10 @@ public sealed class PrototypeWorld : MonoBehaviour
             foreach (var normal in normals) steepness += 1 - normal.y;
             steepness /= normals.Length;
             Material surface = steepness > .14f ? stone : steepness > .055f ? moss : green;
-            MeshObject("Mountain terrain", mesh, surface, RoadInfo(ox+32,oz+32).x < 115);
+            // RoadInfo uses a limited spatial lookup; its missing tiles are
+            // not proof that the visible grass is non-driveable. Keep all
+            // mountain tiles intersecting the near-road driving band solid.
+            MeshObject("Mountain terrain", mesh, surface, NearRoute(ox+32,oz+32,150));
         }
     }
     float MeshGroundHeight(float x, float z)
