@@ -18,8 +18,8 @@ public sealed class DrivingCamera : MonoBehaviour
     VolumeProfile retroProfile;
     UniversalAdditionalCameraData cameraData;
     MotionBlur speedBlur;
-    float blurIntensity, cameraCutCooldown;
-    SpeedStreaks streaks;
+    float blurIntensity, radialBlur, cameraCutCooldown;
+    public float SpeedZoomBlur => radialBlur;
     int mode;
     float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
     float followYaw, yawVelocity, speedEffect, accelerationEffect, fovVelocity;
@@ -31,7 +31,6 @@ public sealed class DrivingCamera : MonoBehaviour
     void Awake()
     {
         view = GetComponent<Camera>();
-        streaks = new SpeedStreaks(transform);
         BuildRetroFilter();
     }
 
@@ -74,7 +73,7 @@ public sealed class DrivingCamera : MonoBehaviour
         speedBlur.mode.Override(MotionBlurMode.CameraAndObjects);
         speedBlur.quality.Override(MotionBlurQuality.Medium);
         speedBlur.intensity.Override(0);
-        speedBlur.clamp.Override(.035f);
+        speedBlur.clamp.Override(.065f);
         cameraData.requiresDepthTexture=true; // soft smoke intersections and motion vectors
         cameraData.renderPostProcessing=true;
     }
@@ -87,7 +86,7 @@ public sealed class DrivingCamera : MonoBehaviour
             orbitYaw = orbitPitch = orbitYawVelocity = orbitPitchVelocity = 0;
             idleTime = 0;
             initialized = false;
-            cameraCutCooldown=.22f; blurIntensity=0;
+            cameraCutCooldown=.22f; blurIntensity=radialBlur=0;
             if(speedBlur) speedBlur.intensity.Override(0);
             if (visual) visual.SetView(mode);
         }
@@ -195,23 +194,30 @@ public sealed class DrivingCamera : MonoBehaviour
         float baseFov = mode == 1 ? 72 : 70;
         float desiredFov = mode == 1 ? baseFov : baseFov + speedEffect*10 + accelerationEffect*2.5f;
         view.fieldOfView = Mathf.SmoothDamp(view.fieldOfView,desiredFov,ref fovVelocity,.28f,30,dt);
-        float wind = Mathf.SmoothStep(0,1,Mathf.InverseLerp(12,34,speed));
-        if(drive && drive.ReverseGear) wind=0;
-        streaks.Render(view,wind*(mode==1 ? .68f : 1),dt);
-        // Ramp in at speed instead of blurring every low-speed turn. The
-        // bumper view uses a gentler setting and camera cuts disable it.
+        // True motion-vector blur plus a subtle peripheral zoom blur.
+        // The latter reacts directly to acceleration even when the chase
+        // camera is moving at almost the same velocity as the vehicle.
         cameraCutCooldown=Mathf.Max(0,cameraCutCooldown-dt);
-        float blurGoal=Mathf.SmoothStep(0,1,Mathf.InverseLerp(12.5f,32,speed))
-            *(mode==1 ? .20f : .40f);
-        if(Input.GetMouseButton(1) || (drive && drive.ReverseGear)) blurGoal=0;
-        if(cameraCutCooldown>0) blurIntensity=0;
-        else blurIntensity=Mathf.Lerp(blurIntensity,blurGoal,1-Mathf.Exp(-5*dt));
-        if(speedBlur) speedBlur.intensity.Override(blurIntensity<.005f ? 0 : blurIntensity);
+        float atSpeed=Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,30,speed));
+        float pulling=accelerationEffect*Mathf.SmoothStep(0,1,Mathf.InverseLerp(2,10,speed));
+        float blurGoal=Mathf.Clamp01(.86f*atSpeed+.40f*pulling)*(mode==1 ? .52f : .82f);
+        float radialGoal=Mathf.Min(.092f,.058f*atSpeed+.048f*pulling)*(mode==1 ? .78f : 1);
+        if(Input.GetMouseButton(1) || (drive && drive.ReverseGear)) blurGoal=radialGoal=0;
+        if(cameraCutCooldown>0) blurIntensity=radialBlur=0;
+        else
+        {
+            blurIntensity=Mathf.Lerp(blurIntensity,blurGoal,1-Mathf.Exp(-7*dt));
+            radialBlur=Mathf.Lerp(radialBlur,radialGoal,1-Mathf.Exp(-7*dt));
+        }
+        if(speedBlur)
+        {
+            speedBlur.intensity.Override(blurIntensity<.005f ? 0 : blurIntensity);
+            speedBlur.clamp.Override(mode==1 ? .045f : .065f);
+        }
     }
 
     void OnDestroy()
     {
-        if (streaks != null) streaks.Dispose();
         if(retroProfile)
         {
             foreach(var component in retroProfile.components) if(component) Destroy(component);
@@ -219,92 +225,4 @@ public sealed class DrivingCamera : MonoBehaviour
         }
     }
 
-    // Tapered speed spikes live on the peripheral camera plane, leaving
-    // the car and vanishing point clear.
-    sealed class SpeedStreaks
-    {
-        const int Count = 34;
-        readonly GameObject go;
-        readonly Mesh mesh;
-        readonly Material material;
-        readonly Vector3[] vertices = new Vector3[Count*4];
-        readonly Color[] colors = new Color[Count*4];
-        readonly float[] angles = new float[Count], phases = new float[Count], sizes = new float[Count];
-        float clock;
-        public SpeedStreaks(Transform parent)
-        {
-            Shader shader = Shader.Find("Sprites/Default");
-            if (!shader) return;
-            material = new Material(shader);
-            material.mainTexture = Texture2D.whiteTexture;
-            material.renderQueue = 3100;
-            go = new GameObject("Tapered speed spikes");
-            go.transform.SetParent(parent,false);
-            mesh = new Mesh { name = "Speed spikes" }; mesh.MarkDynamic();
-            var triangles = new int[Count*6];
-            var random = new System.Random(721);
-            for (int i=0;i<Count;i++)
-            {
-                angles[i]=(float)random.NextDouble()*Mathf.PI*2;
-                phases[i]=(float)random.NextDouble();
-                sizes[i]=.65f+(float)random.NextDouble()*.7f;
-                int a=i*4, k=i*6;
-                triangles[k]=a; triangles[k+1]=a+1; triangles[k+2]=a+2;
-                triangles[k+3]=a; triangles[k+4]=a+2; triangles[k+5]=a+3;
-            }
-            mesh.vertices=vertices; mesh.triangles=triangles;
-            var filter=go.AddComponent<MeshFilter>(); filter.sharedMesh=mesh;
-            var renderer=go.AddComponent<MeshRenderer>(); renderer.sharedMaterial=material;
-            renderer.shadowCastingMode=ShadowCastingMode.Off; renderer.receiveShadows=false;
-            go.SetActive(false);
-        }
-
-        static Vector3 Point(Vector2 uv, float halfWidth, float halfHeight)
-            => new Vector3((uv.x*2-1)*halfWidth,(uv.y*2-1)*halfHeight,.55f);
-
-        public void Render(Camera cam, float strength, float dt)
-        {
-            if (!go) return;
-            bool visible = strength > .01f;
-            if (go.activeSelf != visible) go.SetActive(visible);
-            if (!visible) return;
-            clock += dt*(.42f+strength*1.20f);
-            float hh = Mathf.Tan(cam.fieldOfView*Mathf.Deg2Rad*.5f)*.55f;
-            float hw = hh*cam.aspect;
-            float aspect = Mathf.Max(.1f,cam.aspect);
-            Vector2 center = new Vector2(.5f,.55f);
-            for (int i=0;i<Count;i++)
-            {
-                float phase = Mathf.Repeat(phases[i]+clock*sizes[i],1);
-                float ca=Mathf.Cos(angles[i]), sa=Mathf.Sin(angles[i]);
-                float edge = Mathf.Min(.5f*aspect/Mathf.Max(.001f,Mathf.Abs(ca)),
-                    .45f/Mathf.Max(.001f,Mathf.Abs(sa)));
-                float radius=edge*Mathf.Lerp(.75f,1.23f,phase);
-                Vector2 direction=new Vector2(ca/aspect,sa);
-                Vector2 outer=center+direction*radius;
-                float length=Mathf.Min(edge*(.16f+.29f*strength)*sizes[i],radius-edge*.55f);
-                Vector2 tip=outer-direction*length;
-                Vector2 side=new Vector2(-sa/aspect,ca)*(.0038f+.0060f*strength)*sizes[i];
-                int a=i*4;
-                // Long sharp inner point, flared outer base and a bright
-                // spine. The shape reads as a spike rather than a dash.
-                vertices[a]=Point(tip,hw,hh);vertices[a+1]=Point(outer+side,hw,hh);
-                vertices[a+2]=Point(outer,hw,hh);vertices[a+3]=Point(outer-side,hw,hh);
-                float alpha=.49f*strength*Mathf.Sin(phase*Mathf.PI);
-                Color peak=new Color(.94f,.97f,1,alpha);
-                Color edgeColor=new Color(.94f,.97f,1,alpha*.28f);
-                colors[a]=new Color(.94f,.97f,1,alpha*.06f);
-                colors[a+1]=edgeColor;colors[a+2]=peak;colors[a+3]=edgeColor;
-            }
-            mesh.vertices=vertices; mesh.colors=colors;
-            mesh.bounds=new Bounds(new Vector3(0,0,.55f),new Vector3(hw*3,hh*3,.1f));
-        }
-
-        public void Dispose()
-        {
-            if (go) Object.Destroy(go);
-            if (mesh) Object.Destroy(mesh);
-            if (material) Object.Destroy(material);
-        }
-    }
 }

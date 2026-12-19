@@ -35,7 +35,14 @@ public sealed class CarPresentation : MonoBehaviour
     bool lightsOn = true;
     public bool LightsOn => lightsOn;
 
-    static Material Mat(Color color, float smooth = 0) => PrototypeWorld.Surface(color, smooth);
+    static Material Mat(Color color,float smooth=0)
+    {
+        var material=PrototypeWorld.Surface(color,smooth);
+        // The common static-scenery template has this pass disabled.
+        // Moving car geometry must contribute its own motion vectors.
+        material.SetShaderPassEnabled("MotionVectors",true);
+        return material;
+    }
     // Original procedural surface maps: lightly weathered paint, rubber
     // tread, fine metal grain and ribbed light lenses. No imported game art.
     Texture2D CarTexture(int kind)
