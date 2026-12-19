@@ -58,5 +58,6 @@ public sealed class CourseDetails : MonoBehaviour
         text.transform.rotation = rot;
         var tm = text.AddComponent<TextMesh>(); tm.text = label; tm.anchor = TextAnchor.MiddleCenter;
         tm.alignment = TextAlignment.Center; tm.characterSize = .28f; tm.fontSize = 48; tm.color = Color.white;
+        text.AddComponent<WorldSignText>();
     }
 }

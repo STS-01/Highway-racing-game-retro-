@@ -1002,6 +1002,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         var letters=sign.AddComponent<TextMesh>(); letters.text="TOUGE MART"; letters.fontSize=48;
         letters.characterSize=.23f; letters.anchor=TextAnchor.MiddleCenter; letters.alignment=TextAlignment.Center;
         letters.color=Color.white;
+        sign.AddComponent<WorldSignText>();
         LotLamp(start,new Vector3(-2,StartElevation(-61)+.08f,-61),metal,glow);
         LotLamp(start,new Vector3(34,StartElevation(-40)+.08f,-40),metal,glow);
         LotLamp(finish,new Vector3(-18,FinishElevation(40)+.08f,40),metal,glow);
