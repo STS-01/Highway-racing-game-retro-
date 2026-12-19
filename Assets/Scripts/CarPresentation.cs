@@ -18,6 +18,9 @@ public sealed class CarPresentation : MonoBehaviour
     readonly Transform[] popupInternals = new Transform[2];
     readonly ParticleSystem[] smoke = new ParticleSystem[2];
     readonly Trail[] trails = new Trail[2];
+    readonly TrailRenderer[] driftLightTrails = new TrailRenderer[2];
+    Material driftLightMaterial;
+    bool bumperView;
     readonly RaycastHit[] groundHits = new RaycastHit[12];
     Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
     readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
@@ -451,6 +454,49 @@ public sealed class CarPresentation : MonoBehaviour
         }
         for (int i=0;i<2;i++) { smoke[i]=MakeSmoke(i==0 ? -.75f : .75f); trails[i]=MakeTrail(); }
         BuildContactShadow();
+        BuildDriftLightTrails();
+    }
+    // Original arcade-style light persistence. The streams follow the
+    // actual animated rear lamp positions, not the road or steering angle.
+    void BuildDriftLightTrails()
+    {
+        var shader=Resources.Load<Shader>("TougeDriftLightTrail");
+        if(!shader || !shader.isSupported) return;
+        driftLightMaterial=new Material(shader);
+        for(int i=0;i<2;i++)
+        {
+            var anchor=Group("Rear lamp drift stream",exterior);
+            anchor.localPosition=new Vector3(i==0 ? -.475f : .475f,.62f,-1.855f);
+            var trail=anchor.gameObject.AddComponent<TrailRenderer>();
+            trail.sharedMaterial=driftLightMaterial;
+            trail.emitting=false; trail.autodestruct=false;
+            trail.time=.38f; trail.minVertexDistance=.06f;
+            trail.numCornerVertices=3; trail.numCapVertices=2;
+            trail.alignment=LineAlignment.View;
+            trail.textureMode=LineTextureMode.Stretch;
+            trail.shadowCastingMode=ShadowCastingMode.Off; trail.receiveShadows=false;
+            trail.widthMultiplier=.115f;
+            trail.widthCurve=new AnimationCurve(new Keyframe(0,1),new Keyframe(.35f,.86f),new Keyframe(1,0));
+            var gradient=new Gradient();
+            gradient.SetKeys(
+                new[]{new GradientColorKey(new Color(1,.19f,.075f),0),
+                      new GradientColorKey(new Color(1,.045f,.018f),.35f),
+                      new GradientColorKey(new Color(.70f,.008f,.004f),1)},
+                new[]{new GradientAlphaKey(.92f,0),new GradientAlphaKey(.68f,.30f),
+                      new GradientAlphaKey(.24f,.72f),new GradientAlphaKey(0,1)});
+            trail.colorGradient=gradient;
+            driftLightTrails[i]=trail;
+        }
+    }
+    void UpdateDriftLightTrails()
+    {
+        bool drift=drive && drive.IsDrifting && !drive.ReverseGear && !bumperView;
+        foreach(var trail in driftLightTrails)
+        {
+            if(!trail) continue;
+            if(drift && !trail.emitting) trail.Clear();
+            trail.emitting=drift;
+        }
     }
     void BuildContactShadow()
     {
@@ -511,6 +557,8 @@ public sealed class CarPresentation : MonoBehaviour
     public void SetView(int mode)
     {
         bool hideCar = mode == 1;
+        bumperView=hideCar;
+        foreach(var trail in driftLightTrails) if(trail) { trail.emitting=false; trail.Clear(); }
         if (exterior) foreach (var r in exterior.GetComponentsInChildren<Renderer>(true)) r.enabled=!hideCar;
         foreach (var m in mounts) if (m) m.gameObject.SetActive(!hideCar);
     }
@@ -545,7 +593,7 @@ public sealed class CarPresentation : MonoBehaviour
         if (!drive || !body) return;
         if (Input.GetKeyDown(KeyCode.H)) lightsOn=!lightsOn;
         brakeLens.SetColor("_EmissionColor",new Color(1,.018f,.005f) *
-            (drive.BrakeLightsOn ? 3.5f : lightsOn ? .32f : .035f));
+            (drive.BrakeLightsOn ? 3.5f : drive.IsDrifting ? 1.25f : lightsOn ? .32f : .035f));
         lens.SetColor("_EmissionColor",lightsOn ? new Color(1,.91f,.75f)*.75f : Color.black);
         lens.color=lightsOn ? new Color(1,.88f,.60f) : new Color(.18f,.18f,.16f);
         lampAngle=Mathf.MoveTowards(lampAngle,lightsOn ? PopupAngle : 0,Time.deltaTime*120);
@@ -608,7 +656,9 @@ public sealed class CarPresentation : MonoBehaviour
     }
     void LateUpdate()
     {
-        if (!drive || trails[0]==null) return;
+        if (!drive) return;
+        UpdateDriftLightTrails();
+        if(trails[0]==null) return;
         bool sliding=drive.Speed>2.5f && (drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);
         // Effects follow the actual rear wheels rather than their former
         // positions on the upright parent.
@@ -704,5 +754,6 @@ public sealed class CarPresentation : MonoBehaviour
         if(tireMark) Destroy(tireMark);
         if(contactMesh) Destroy(contactMesh);
         if(contactMaterial) Destroy(contactMaterial);
+        if(driftLightMaterial) Destroy(driftLightMaterial);
     }
 }

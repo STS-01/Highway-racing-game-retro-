@@ -22,7 +22,7 @@ public sealed class DrivingCamera : MonoBehaviour
     float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
     float followYaw, yawVelocity, speedEffect, accelerationEffect, fovVelocity;
     float previousSpeed;
-    static readonly Vector3 BumperMount = new Vector3(0,.48f-CarPresentation.BodyDrop,1.94f*CarPresentation.LengthScale);
+    static readonly Vector3 BumperMount = new Vector3(0,.60f-CarPresentation.BodyDrop,1.94f*CarPresentation.LengthScale);
     Vector3 lastMouse, followPivot, followPosition;
     bool initialized;
 
