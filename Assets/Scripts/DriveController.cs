@@ -615,7 +615,7 @@ public sealed class DriveController : MonoBehaviour
         terrainRideOffset=Mathf.Lerp(terrainRideOffset,Mathf.Clamp(center+.025f,-.65f,.45f),1-Mathf.Exp(-12*dt));
         // Small remaining suspension compliance, separate from the mean
         // terrain elevation so a hill does not double-shift the chassis.
-        heave=Mathf.Clamp((center-terrainRideOffset)*.12f,-.035f,.035f);
+        heave=Mathf.Clamp((center-terrainRideOffset)*.09f,-.025f,.025f);
     }
 
     void LateUpdate()
@@ -647,11 +647,11 @@ public sealed class DriveController : MonoBehaviour
             // not just the visually exaggerated chassis angle.
             float travelLoad = Mathf.Clamp(arcadeTravelRate*Speed/16f,-1,1);
             float moving = Mathf.SmoothStep(0,1,Mathf.InverseLerp(1,7,Speed));
-            roll = Mathf.Clamp(travelLoad*.13f+steering*Mathf.Lerp(.015f,.035f,arcadeDrift)*moving,-.16f,.16f);
-            pitch = Mathf.Clamp(-longitudinalAcceleration*.0075f,-.09f,.075f);
+            roll = Mathf.Clamp(travelLoad*.112f+steering*Mathf.Lerp(.013f,.030f,arcadeDrift)*moving,-.14f,.14f);
+            pitch = Mathf.Clamp(-longitudinalAcceleration*.0065f,-.076f,.064f);
         }
         bodySpring = Vector3.SmoothDamp(bodySpring, new Vector3(pitch, heave, roll),
-            ref springVelocity, .19f, Mathf.Infinity, dt);
+            ref springVelocity, .16f, Mathf.Infinity, dt);
         Quaternion visualLean=Quaternion.Euler(0,visualYawOffset,0)
             * Quaternion.Euler(bodySpring.x*Mathf.Rad2Deg,0,bodySpring.z*Mathf.Rad2Deg);
         Vector3 pivot=new Vector3(0,.55f,0);

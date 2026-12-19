@@ -10,7 +10,9 @@ public sealed class CarPresentation : MonoBehaviour
     public const float VisualAxleHalf = 1.10f * LengthScale;
     public const float TireRadius = .31f; // smaller tire, same width
     public const float BodyDrop = .055f;
-    const float ArchCenter = TireRadius + BodyDrop - .020f, ArchRadius = .355f;
+    const float ArchCenter = TireRadius + BodyDrop - .020f, ArchRadius = .373f;
+    // Hard bump stop: the tire must fit under the inner arch even at full steering.
+    const float WheelDroop = .22f, WheelBump = .33f;
     const float TireWidth = .23f;
     Transform exterior, cabin, body;
     readonly Transform[] mounts = new Transform[4], wheels = new Transform[4], pods = new Transform[2];
@@ -27,7 +29,13 @@ public sealed class CarPresentation : MonoBehaviour
     Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
     readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
     readonly List<Mesh> wheelMeshes = new List<Mesh>();
-    Material wheelBarrel, rimLip, tireMark;
+    Material wheelBarrel, rimLip, tireMark, coilMaterial;
+    Mesh coilMesh;
+    sealed class SuspensionVisual
+    {
+        public Transform root, spring, damper, rod, lowerSeat, upperSeat;
+    }
+    readonly SuspensionVisual[] suspension = new SuspensionVisual[4];
     float lampAngle;
     Transform contactShadow;
     Mesh contactMesh;
@@ -361,7 +369,7 @@ public sealed class CarPresentation : MonoBehaviour
         const int segments=24;
         var v=new List<Vector3>(); var t=new List<int>();
         const float innerX=.45f, outerX=.85f;
-        const float linerRadius=.386f;
+        const float linerRadius=.397f;
         for(int j=0;j<=segments;j++)
         {
             float a=Mathf.PI*j/segments;
@@ -383,6 +391,91 @@ public sealed class CarPresentation : MonoBehaviour
         Box(exterior,"Wheel well back panel",new Vector3(side*.43f,.39f,z),
             new Vector3(.06f,.48f,.89f),dark);
     }
+    // One continuous, round-wire helix shared by all four coil-overs.
+    // Its length follows the wheel travel, without adding any physics colliders.
+    const float CoilNominalLength=.25f;
+    Mesh BuildCoilMesh()
+    {
+        const int rings=96, sides=8;
+        const float turns=5.5f, radius=.050f, wire=.009f;
+        var vertices=new List<Vector3>(); var triangles=new List<int>();
+        for(int i=0;i<=rings;i++)
+        {
+            float t=(float)i/rings, a=t*turns*2*Mathf.PI;
+            Vector3 radial=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+            Vector3 tangent=new Vector3(-Mathf.Sin(a)*radius*turns*2*Mathf.PI,
+                CoilNominalLength,Mathf.Cos(a)*radius*turns*2*Mathf.PI).normalized;
+            Vector3 cross=Vector3.Cross(tangent,radial).normalized;
+            Vector3 center=radial*radius+Vector3.up*(t*CoilNominalLength);
+            for(int j=0;j<sides;j++)
+            {
+                float b=j*2*Mathf.PI/sides;
+                vertices.Add(center+wire*(radial*Mathf.Cos(b)+cross*Mathf.Sin(b)));
+                if(i==0) continue;
+                int p=(i-1)*sides+j,q=(i-1)*sides+(j+1)%sides;
+                triangles.AddRange(new[]{p,q,p+sides,q,q+sides,p+sides});
+            }
+        }
+        Mesh mesh=new Mesh{name="Coil-over helical spring"};
+        mesh.SetVertices(vertices); mesh.SetTriangles(triangles,0);
+        mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    Transform SuspensionCylinder(Transform parent,string name,Material material)
+    {
+        GameObject go=GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        go.name=name; go.transform.SetParent(parent,false);
+        go.GetComponent<MeshRenderer>().sharedMaterial=material;
+        var collider=go.GetComponent<Collider>(); collider.enabled=false; Destroy(collider);
+        return go.transform;
+    }
+
+    void BuildSuspension(int i)
+    {
+        var part=new SuspensionVisual();
+        part.root=Group("Coil-over suspension",body);
+        part.spring=Group("Helical spring",part.root);
+        part.spring.gameObject.AddComponent<MeshFilter>().sharedMesh=coilMesh;
+        part.spring.gameObject.AddComponent<MeshRenderer>().sharedMaterial=coilMaterial;
+        part.damper=SuspensionCylinder(part.root,"Shock absorber body",wheelBarrel);
+        part.rod=SuspensionCylinder(part.root,"Polished damper rod",rimLip);
+        part.lowerSeat=SuspensionCylinder(part.root,"Lower spring seat",metal);
+        part.upperSeat=SuspensionCylinder(part.root,"Upper spring seat",metal);
+        suspension[i]=part;
+        UpdateSuspensionVisual(i);
+    }
+
+    static void SizeCylinder(Transform cylinder,float y,float diameter,float length)
+    {
+        cylinder.localPosition=new Vector3(0,y,0);
+        cylinder.localScale=new Vector3(diameter,length*.5f,diameter);
+    }
+
+    void UpdateSuspensionVisual(int i)
+    {
+        var part=suspension[i];
+        if(part==null || !mounts[i]) return;
+        Vector3 wheel=mounts[i].localPosition;
+        float side=Mathf.Sign(wheel.x);
+        // Sits inboard of the rotating tire and follows the moving hub,
+        // with the top bolted to the sprung chassis.
+        Vector3 lower=new Vector3(side*.54f,wheel.y+.095f,wheel.z);
+        Vector3 upper=new Vector3(side*.48f,.665f,wheel.z);
+        Vector3 axis=upper-lower;
+        float span=axis.magnitude;
+        part.root.localPosition=lower;
+        part.root.localRotation=Quaternion.FromToRotation(Vector3.up,axis/span);
+        float coilLength=Mathf.Max(.10f,span-.050f);
+        part.spring.localPosition=Vector3.up*.025f;
+        part.spring.localScale=new Vector3(1,coilLength/CoilNominalLength,1);
+        SizeCylinder(part.lowerSeat,.015f,.13f,.025f);
+        SizeCylinder(part.upperSeat,span-.015f,.13f,.025f);
+        float damperLength=Mathf.Min(.18f,span*.75f);
+        SizeCylinder(part.damper,damperLength*.5f,.058f,damperLength);
+        SizeCylinder(part.rod,(damperLength+span)*.5f,.027f,span-damperLength+.01f);
+    }
+
     public void Build(Transform bodyRoot)
     {
         body=bodyRoot; exterior=Group("Exterior",body); cabin=Group("Cabin",exterior);
@@ -399,6 +492,9 @@ public sealed class CarPresentation : MonoBehaviour
         rimLip=Mat(new Color(.76f,.77f,.75f),.72f);
         rimLip.SetFloat("_Metallic",.30f);
         tireMark=Mat(new Color(.115f,.12f,.125f),.19f);
+        coilMaterial=Mat(new Color(.59f,.16f,.055f),.48f);
+        coilMaterial.SetFloat("_Metallic",.22f);
+        coilMesh=BuildCoilMesh();
         red=Mat(new Color(.32f,.012f,.008f),.55f);
         brakeLens=Mat(new Color(.65f,.018f,.008f),.7f);
         brakeLens.EnableKeyword("_EMISSION");
@@ -445,6 +541,7 @@ public sealed class CarPresentation : MonoBehaviour
             mounts[i]=Group("Wheel mount",body); mounts[i].localPosition=new Vector3(x,TireRadius,z);
             wheels[i]=Group("Wheel rotation",mounts[i]);
             BuildWheel(wheels[i],x<0 ? -1 : 1);
+            BuildSuspension(i);
         }
         Material lampHousing=Mat(new Color(.105f,.115f,.13f),.32f);
         Material lidSeam=Mat(new Color(.35f,.35f,.32f),.42f);
@@ -597,6 +694,7 @@ public sealed class CarPresentation : MonoBehaviour
         foreach(var trail in driftLightTrails) if(trail) { trail.emitting=false; trail.Clear(); }
         if (exterior) foreach (var r in exterior.GetComponentsInChildren<Renderer>(true)) r.enabled=!hideCar;
         foreach (var m in mounts) if (m) m.gameObject.SetActive(!hideCar);
+        foreach(var part in suspension) if(part!=null && part.root) part.root.gameObject.SetActive(!hideCar);
     }
     // Use the same contact samples that establish the body support plane.
     // Keeping the wheel travel in the tilted body frame avoids applying
@@ -608,11 +706,12 @@ public sealed class CarPresentation : MonoBehaviour
         {
             if(!mounts[i]) continue;
             Vector3 p=mounts[i].localPosition;
-            float target=.21f;
+            float target=WheelDroop;
             if(drive.TryGetWheelGround(i,out Vector3 point))
-                target=Mathf.Clamp(body.InverseTransformPoint(point).y+TireRadius,.17f,.47f);
-            p.y=Mathf.Lerp(p.y,target,1-Mathf.Exp(-18*dt));
+                target=Mathf.Clamp(body.InverseTransformPoint(point).y+TireRadius,WheelDroop,WheelBump);
+            p.y=Mathf.Clamp(Mathf.Lerp(p.y,target,1-Mathf.Exp(-23*dt)),WheelDroop,WheelBump);
             mounts[i].localPosition=p;
+            UpdateSuspensionVisual(i);
         }
         UpdateContactShadow();
     }
@@ -809,6 +908,8 @@ public sealed class CarPresentation : MonoBehaviour
         if(wheelBarrel) Destroy(wheelBarrel);
         if(rimLip) Destroy(rimLip);
         if(tireMark) Destroy(tireMark);
+        if(coilMesh) Destroy(coilMesh);
+        if(coilMaterial) Destroy(coilMaterial);
         if(contactMesh) Destroy(contactMesh);
         if(contactMaterial) Destroy(contactMaterial);
         if(driftLightMaterial) Destroy(driftLightMaterial);
