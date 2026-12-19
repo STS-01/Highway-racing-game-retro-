@@ -17,6 +17,8 @@ public sealed class DrivingCamera : MonoBehaviour
     Volume retroVolume;
     VolumeProfile retroProfile;
     UniversalAdditionalCameraData cameraData;
+    MotionBlur speedBlur;
+    float blurIntensity, cameraCutCooldown;
     SpeedStreaks streaks;
     int mode;
     float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
@@ -68,6 +70,12 @@ public sealed class DrivingCamera : MonoBehaviour
         vignette.smoothness.Override(.48f);
         var fringe=retroProfile.Add<ChromaticAberration>(true);
         fringe.intensity.Override(.045f);
+        speedBlur=retroProfile.Add<MotionBlur>(true);
+        speedBlur.mode.Override(MotionBlurMode.CameraAndObjects);
+        speedBlur.quality.Override(MotionBlurQuality.Medium);
+        speedBlur.intensity.Override(0);
+        speedBlur.clamp.Override(.035f);
+        cameraData.requiresDepthTexture=true; // soft smoke intersections and motion vectors
         cameraData.renderPostProcessing=true;
     }
 
@@ -79,6 +87,8 @@ public sealed class DrivingCamera : MonoBehaviour
             orbitYaw = orbitPitch = orbitYawVelocity = orbitPitchVelocity = 0;
             idleTime = 0;
             initialized = false;
+            cameraCutCooldown=.22f; blurIntensity=0;
+            if(speedBlur) speedBlur.intensity.Override(0);
             if (visual) visual.SetView(mode);
         }
         float dt = Time.deltaTime;
@@ -186,7 +196,17 @@ public sealed class DrivingCamera : MonoBehaviour
         float desiredFov = mode == 1 ? baseFov : baseFov + speedEffect*10 + accelerationEffect*2.5f;
         view.fieldOfView = Mathf.SmoothDamp(view.fieldOfView,desiredFov,ref fovVelocity,.28f,30,dt);
         float wind = Mathf.SmoothStep(0,1,Mathf.InverseLerp(12,34,speed));
-        streaks.Render(view,wind*(mode==1 ? .4f : 1),dt);
+        if(drive && drive.ReverseGear) wind=0;
+        streaks.Render(view,wind*(mode==1 ? .68f : 1),dt);
+        // Ramp in at speed instead of blurring every low-speed turn. The
+        // bumper view uses a gentler setting and camera cuts disable it.
+        cameraCutCooldown=Mathf.Max(0,cameraCutCooldown-dt);
+        float blurGoal=Mathf.SmoothStep(0,1,Mathf.InverseLerp(12.5f,32,speed))
+            *(mode==1 ? .20f : .40f);
+        if(Input.GetMouseButton(1) || (drive && drive.ReverseGear)) blurGoal=0;
+        if(cameraCutCooldown>0) blurIntensity=0;
+        else blurIntensity=Mathf.Lerp(blurIntensity,blurGoal,1-Mathf.Exp(-5*dt));
+        if(speedBlur) speedBlur.intensity.Override(blurIntensity<.005f ? 0 : blurIntensity);
     }
 
     void OnDestroy()
@@ -199,10 +219,11 @@ public sealed class DrivingCamera : MonoBehaviour
         }
     }
 
-    // Subtle radial streaks live in camera space and stay clear of the road center.
+    // Tapered speed spikes live on the peripheral camera plane, leaving
+    // the car and vanishing point clear.
     sealed class SpeedStreaks
     {
-        const int Count = 44;
+        const int Count = 34;
         readonly GameObject go;
         readonly Mesh mesh;
         readonly Material material;
@@ -217,9 +238,9 @@ public sealed class DrivingCamera : MonoBehaviour
             material = new Material(shader);
             material.mainTexture = Texture2D.whiteTexture;
             material.renderQueue = 3100;
-            go = new GameObject("Speed streaks");
+            go = new GameObject("Tapered speed spikes");
             go.transform.SetParent(parent,false);
-            mesh = new Mesh { name = "Speed streaks" }; mesh.MarkDynamic();
+            mesh = new Mesh { name = "Speed spikes" }; mesh.MarkDynamic();
             var triangles = new int[Count*6];
             var random = new System.Random(721);
             for (int i=0;i<Count;i++)
@@ -247,7 +268,7 @@ public sealed class DrivingCamera : MonoBehaviour
             bool visible = strength > .01f;
             if (go.activeSelf != visible) go.SetActive(visible);
             if (!visible) return;
-            clock += dt*(.25f+strength*.75f);
+            clock += dt*(.42f+strength*1.20f);
             float hh = Mathf.Tan(cam.fieldOfView*Mathf.Deg2Rad*.5f)*.55f;
             float hw = hh*cam.aspect;
             float aspect = Mathf.Max(.1f,cam.aspect);
@@ -258,19 +279,22 @@ public sealed class DrivingCamera : MonoBehaviour
                 float ca=Mathf.Cos(angles[i]), sa=Mathf.Sin(angles[i]);
                 float edge = Mathf.Min(.5f*aspect/Mathf.Max(.001f,Mathf.Abs(ca)),
                     .45f/Mathf.Max(.001f,Mathf.Abs(sa)));
-                float radius = edge*Mathf.Lerp(.52f,1.15f,phase);
-                Vector2 direction = new Vector2(ca/aspect,sa);
-                Vector2 head = center+direction*radius;
-                float length = edge*(.045f+.10f*strength)*sizes[i];
-                Vector2 tail = head-direction*length;
-                Vector2 mid = (head+tail)*.5f;
-                Vector2 side = new Vector2(-sa/aspect,ca)*(.0012f+.0010f*strength)*sizes[i];
+                float radius=edge*Mathf.Lerp(.75f,1.23f,phase);
+                Vector2 direction=new Vector2(ca/aspect,sa);
+                Vector2 outer=center+direction*radius;
+                float length=Mathf.Min(edge*(.16f+.29f*strength)*sizes[i],radius-edge*.55f);
+                Vector2 tip=outer-direction*length;
+                Vector2 side=new Vector2(-sa/aspect,ca)*(.0038f+.0060f*strength)*sizes[i];
                 int a=i*4;
-                vertices[a]=Point(tail,hw,hh); vertices[a+1]=Point(mid+side,hw,hh);
-                vertices[a+2]=Point(head,hw,hh); vertices[a+3]=Point(mid-side,hw,hh);
-                float alpha=.30f*strength*Mathf.Sin(phase*Mathf.PI);
-                Color clear=new Color(.76f,.86f,1,0), peak=new Color(.76f,.86f,1,alpha);
-                colors[a]=clear; colors[a+1]=peak; colors[a+2]=clear; colors[a+3]=peak;
+                // Long sharp inner point, flared outer base and a bright
+                // spine. The shape reads as a spike rather than a dash.
+                vertices[a]=Point(tip,hw,hh);vertices[a+1]=Point(outer+side,hw,hh);
+                vertices[a+2]=Point(outer,hw,hh);vertices[a+3]=Point(outer-side,hw,hh);
+                float alpha=.49f*strength*Mathf.Sin(phase*Mathf.PI);
+                Color peak=new Color(.94f,.97f,1,alpha);
+                Color edgeColor=new Color(.94f,.97f,1,alpha*.28f);
+                colors[a]=new Color(.94f,.97f,1,alpha*.06f);
+                colors[a+1]=edgeColor;colors[a+2]=peak;colors[a+3]=edgeColor;
             }
             mesh.vertices=vertices; mesh.colors=colors;
             mesh.bounds=new Bounds(new Vector3(0,0,.55f),new Vector3(hw*3,hh*3,.1f));

@@ -18,17 +18,48 @@ public sealed class TougeWeather : MonoBehaviour
         mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
         mat.SetInt("_ZWrite",0); mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
         mat.renderQueue = (int)RenderQueue.Transparent;
-        const int n = 32;
-        var texture = new Texture2D(n,n,TextureFormat.RGBA32,false);
-        var pixels = new Color[n*n];
-        for (int y = 0; y < n; y++)
-        for (int x = 0; x < n; x++)
+        mat.SetInt("_SrcBlendAlpha",(int)BlendMode.One);
+        mat.SetInt("_DstBlendAlpha",(int)BlendMode.OneMinusSrcAlpha);
+        mat.SetInt("_Cull",(int)CullMode.Off);
+        mat.SetOverrideTag("RenderType","Transparent");
+        if(mat.HasProperty("_SoftParticlesEnabled"))
         {
-            float d = Vector2.Distance(new Vector2(x,y), new Vector2(15.5f,15.5f)) / 16;
-            pixels[y*n+x] = new Color(1,1,1,1-Mathf.SmoothStep(0,1,d));
+            mat.SetFloat("_SoftParticlesEnabled",1);
+            mat.SetFloat("_SoftParticlesNearFadeDistance",.025f);
+            mat.SetFloat("_SoftParticlesFarFadeDistance",.48f);
+            mat.SetVector("_SoftParticleFadeParams",new Vector4(.025f,1f/(.48f-.025f),0,0));
+            mat.EnableKeyword("_SOFTPARTICLES_ON");
         }
-        texture.SetPixels(pixels); texture.Apply();
-        mat.SetTexture("_BaseMap",texture); mat.SetTexture("_MainTex",texture);
+        // A textured cloud, not a uniform circular speck. The overlapping
+        // lobes and multiscale turbulent density rotate independently on
+        // each particle, giving the plume a billowing, imperfect silhouette.
+        const int n=128;
+        var texture=new Texture2D(n,n,TextureFormat.RGBA32,true);
+        var pixels=new Color[n*n];
+        Vector2[] centers={new Vector2(-.29f,.06f),new Vector2(.28f,.10f),new Vector2(.06f,.33f),
+            new Vector2(-.14f,-.28f),new Vector2(.24f,-.22f),Vector2.zero};
+        float[] radii={.58f,.61f,.55f,.57f,.48f,.69f};
+        for(int y=0;y<n;y++)
+        for(int x=0;x<n;x++)
+        {
+            Vector2 p=new Vector2((x+.5f)*2/n-1,(y+.5f)*2/n-1);
+            float coverage=0;
+            for(int j=0;j<centers.Length;j++)
+            {
+                float lobe=1-Mathf.SmoothStep(0,1,Vector2.Distance(p,centers[j])/radii[j]);
+                coverage=1-(1-coverage)*(1-lobe);
+            }
+            float broad=Mathf.PerlinNoise(p.x*2.8f+18,p.y*2.8f+11);
+            float fine=Mathf.PerlinNoise(p.x*8.1f+41,p.y*8.1f+5);
+            float edge=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.70f,1f,p.magnitude));
+            float alpha=Mathf.Clamp01(Mathf.Pow(coverage,.75f)*(.60f+.55f*broad+.16f*fine))*edge;
+            float shade=Mathf.Lerp(.70f,1f,broad*.72f+fine*.28f);
+            pixels[y*n+x]=new Color(shade,shade,shade,alpha);
+        }
+        texture.SetPixels(pixels);texture.Apply(true);
+        texture.wrapMode=TextureWrapMode.Clamp;
+        texture.filterMode=FilterMode.Trilinear;
+        mat.SetTexture("_BaseMap",texture);mat.SetTexture("_MainTex",texture);
         particleMaterial = mat;
         return mat;
     }

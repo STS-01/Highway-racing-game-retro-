@@ -538,20 +538,43 @@ public sealed class CarPresentation : MonoBehaviour
     }
     ParticleSystem MakeSmoke(float x)
     {
-        var go = new GameObject("Rear tire smoke"); go.transform.SetParent(transform, false);
-        go.transform.localPosition = new Vector3(x,.32f,-VisualAxleHalf);
-        var ps = go.AddComponent<ParticleSystem>();
-        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-        var main = ps.main; main.loop = true; main.duration = 1.1f; main.startLifetime = 1.1f;
-        main.startSpeed = 1.2f; main.startSize = new ParticleSystem.MinMaxCurve(.10f,.28f);
-        main.startColor = new Color(.65f,.68f,.72f,.35f); main.simulationSpace = ParticleSystemSimulationSpace.World;
-        var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Cone; shape.angle = 25;
-        go.transform.localRotation = Quaternion.Euler(-35,180,0);
-        ps.GetComponent<ParticleSystemRenderer>().sharedMaterial = TougeWeather.ParticleMaterial();
-        var emission = ps.emission; emission.rateOverTime = 0;
-        var size = ps.sizeOverLifetime; size.enabled = true;
-        size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0,.5f,1,3));
-        ps.Play(); return ps;
+        var go=new GameObject("Billowing rear tire smoke");go.transform.SetParent(transform,false);
+        go.transform.localPosition=new Vector3(x,.13f,-VisualAxleHalf);
+        var ps=go.AddComponent<ParticleSystem>();
+        ps.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main=ps.main;
+        main.loop=true; main.duration=2.4f; main.maxParticles=250;
+        main.startLifetime=new ParticleSystem.MinMaxCurve(1.35f,2.10f);
+        main.startSpeed=new ParticleSystem.MinMaxCurve(.55f,1.35f);
+        main.startSize=new ParticleSystem.MinMaxCurve(.38f,.68f);
+        main.startRotation=new ParticleSystem.MinMaxCurve(0,2*Mathf.PI);
+        main.startColor=new ParticleSystem.MinMaxGradient(new Color(.53f,.55f,.58f,.42f),new Color(.78f,.79f,.80f,.53f));
+        main.gravityModifier=-.025f;
+        main.simulationSpace=ParticleSystemSimulationSpace.World;
+        var shape=ps.shape;
+        shape.shapeType=ParticleSystemShapeType.Cone;shape.angle=28;shape.radius=.11f;
+        go.transform.localRotation=Quaternion.Euler(-22,180,0);
+        var renderer=ps.GetComponent<ParticleSystemRenderer>();
+        renderer.sharedMaterial=TougeWeather.ParticleMaterial();
+        renderer.renderMode=ParticleSystemRenderMode.Billboard;
+        renderer.alignment=ParticleSystemRenderSpace.View;
+        renderer.shadowCastingMode=ShadowCastingMode.Off;renderer.receiveShadows=false;
+        var emission=ps.emission;emission.rateOverTime=0;emission.rateOverDistance=0;
+        var size=ps.sizeOverLifetime;size.enabled=true;
+        size.size=new ParticleSystem.MinMaxCurve(1,new AnimationCurve(
+            new Keyframe(0,.75f),new Keyframe(.20f,1.35f),new Keyframe(.60f,2.1f),new Keyframe(1,2.7f)));
+        var fade=ps.colorOverLifetime;fade.enabled=true;
+        var gradient=new Gradient();
+        gradient.SetKeys(new[]{new GradientColorKey(Color.white,0),new GradientColorKey(Color.white,1)},
+            new[]{new GradientAlphaKey(.10f,0),new GradientAlphaKey(.80f,.13f),
+                  new GradientAlphaKey(.58f,.45f),new GradientAlphaKey(0,1)});
+        fade.color=gradient;
+        var turbulence=ps.noise; turbulence.enabled=true;
+        turbulence.strength=.24f;turbulence.frequency=.58f;turbulence.scrollSpeed=.20f;
+        turbulence.damping=true;turbulence.quality=ParticleSystemNoiseQuality.Medium;
+        var rotate=ps.rotationOverLifetime;rotate.enabled=true;
+        rotate.z=new ParticleSystem.MinMaxCurve(-.45f,.45f);
+        ps.Play();return ps;
     }
 
     public void SetView(int mode)
@@ -605,7 +628,16 @@ public sealed class CarPresentation : MonoBehaviour
             wheels[i].Rotate(rollingSpeed/TireRadius*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
         float slide=drive.Speed>2.5f ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
-        foreach (var ps in smoke) { var e=ps.emission; e.rateOverTime=slide*45; }
+        slide=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.13f,1,slide));
+        foreach(var ps in smoke)
+        {
+            if(!ps) continue;
+            var e=ps.emission;
+            e.rateOverTime=slide*(28+22*slide);
+            // Fill gaps in the plume as the tires move faster, rather than
+            // spacing isolated particles farther apart at highway speed.
+            e.rateOverDistance=slide*1.7f;
+        }
     }
 
     struct TrackPoint
@@ -657,8 +689,8 @@ public sealed class CarPresentation : MonoBehaviour
         for (int i=0;i<2;i++)
         {
             if (!smoke[i] || !mounts[i+2]) continue;
-            smoke[i].transform.SetPositionAndRotation(mounts[i+2].position-body.up*.02f,
-                body.rotation*Quaternion.Euler(-35,180,0));
+            smoke[i].transform.SetPositionAndRotation(mounts[i+2].position-body.up*(TireRadius*.68f),
+                body.rotation*Quaternion.Euler(-22,180,0));
         }
         for (int i=0;i<2;i++)
         {
