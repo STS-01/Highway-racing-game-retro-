@@ -145,8 +145,8 @@ public sealed class DriveHud : MonoBehaviour
             GUI.DrawTexture(new Rect(card.x+7,card.y+7,64,64),TurnIcon(severity,cue.angle>0),ScaleMode.ScaleToFit,true);
             GUI.color=previous;
         }
-        GUI.Box(new Rect(16,height-38,540,26),"",panel);
-        GUI.Label(new Rect(25,height-36,530,23),"WASD Drive   Space Handbrake   C Camera   H Lights   RMB Orbit",hint);
+        GUI.Box(new Rect(16,height-38,620,26),"",panel);
+        GUI.Label(new Rect(25,height-36,610,23),"WASD Drive   Space Handbrake   C Camera   H Lights   F Filter   RMB Orbit",hint);
         GUI.matrix=old;
     }
     void OnDestroy()

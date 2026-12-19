@@ -18,6 +18,8 @@ public sealed class DrivingCamera : MonoBehaviour
     VolumeProfile retroProfile;
     UniversalAdditionalCameraData cameraData;
     MotionBlur speedBlur;
+    const string RetroFilterPref = "TOUGE.RetroFilter";
+    bool retroFilterEnabled = true;
     float blurIntensity, radialBlur, cameraCutCooldown;
     public float SpeedZoomBlur => radialBlur;
     int mode;
@@ -76,10 +78,27 @@ public sealed class DrivingCamera : MonoBehaviour
         speedBlur.clamp.Override(.065f);
         cameraData.requiresDepthTexture=true; // soft smoke intersections and motion vectors
         cameraData.renderPostProcessing=true;
+        SetRetroFilter(PlayerPrefs.GetInt(RetroFilterPref,1)!=0);
+    }
+
+    void SetRetroFilter(bool enabled)
+    {
+        retroFilterEnabled=enabled;
+        if (!retroProfile) return;
+        // Only toggle the analog grade. Speed-dependent motion blur and
+        // the separate acceleration zoom-blur renderer remain independent.
+        foreach(var component in retroProfile.components)
+            if(component && component!=speedBlur) component.active=enabled;
     }
 
     void Update()
     {
+        if (Input.GetKeyDown(KeyCode.F))
+        {
+            SetRetroFilter(!retroFilterEnabled);
+            PlayerPrefs.SetInt(RetroFilterPref,retroFilterEnabled ? 1 : 0);
+            PlayerPrefs.Save();
+        }
         if (Input.GetKeyDown(KeyCode.C))
         {
             mode = (mode + 1) % 2;
