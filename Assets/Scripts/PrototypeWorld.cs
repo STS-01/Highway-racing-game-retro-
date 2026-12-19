@@ -29,9 +29,13 @@ public sealed class PrototypeWorld : MonoBehaviour
     Material streetMetal, streetHousing, streetGlow;
     readonly List<Matrix4x4> streetBars = new List<Matrix4x4>(), streetCases = new List<Matrix4x4>(), streetFaces = new List<Matrix4x4>();
     readonly List<Vector3> streetPositions = new List<Vector3>(), streetDirections = new List<Vector3>();
-    readonly Light[] streetPool = new Light[12];
-    readonly int[] nearestStreet = new int[12];
-    readonly float[] streetDistances = new float[12];
+    const int StreetPoolSize=32;
+    const float StreetLiveRange=180f;
+    readonly Light[] streetPool = new Light[StreetPoolSize];
+    readonly int[] nearestStreet = new int[StreetPoolSize];
+    readonly float[] streetDistances = new float[StreetPoolSize];
+    readonly List<int> streetRouteIndices=new List<int>();
+    Material streetPoolMaterial;
     float nextStreetUpdate;
     Vector3 startForward, startSide, finishForward, finishSide;
     float finishGrade;
@@ -766,7 +770,9 @@ public sealed class PrototypeWorld : MonoBehaviour
             streetFaces.Add(StreetBox(fixture-Vector3.up*.10f,facing,new Vector3(.34f,.035f,.78f)));
             streetPositions.Add(fixture-Vector3.up*.15f);
             streetDirections.Add((Vector3.down+inward*.22f).normalized);
+            streetRouteIndices.Add(i);
         }
+        BuildRoadLightPools();
         for (int i=0;i<streetPool.Length;i++)
         {
             var go = new GameObject("Nearby street light");
@@ -778,12 +784,61 @@ public sealed class PrototypeWorld : MonoBehaviour
         }
     }
 
+    // A permanent low-cost light footprint on the actual road mesh.
+    // Unlike the pooled lights, this covers every streetlamp on the route,
+    // including distant stretches and bends. No extra lamp colliders.
+    void BuildRoadLightPools()
+    {
+        var shader=Resources.Load<Shader>("TougeRoadLight");
+        if(!shader || !shader.isSupported || streetRouteIndices.Count==0) return;
+        streetPoolMaterial=new Material(shader);
+        const int across=9;
+        var vertices=new List<Vector3>();
+        var colors=new List<Color>(); var triangles=new List<int>();
+        var targets=new Vector3[streetPositions.Count];
+        for(int j=0;j<targets.Length;j++)
+        {
+            float h=Mathf.Max(0,streetPositions[j].y-route[streetRouteIndices[j]].y);
+            targets[j]=streetPositions[j]+streetDirections[j]*(h/Mathf.Max(.1f,-streetDirections[j].y));
+        }
+        int first=0;
+        for(int i=0;i<route.Count;i++)
+        {
+            float d=routeDistance[i];
+            while(first<streetRouteIndices.Count && routeDistance[streetRouteIndices[first]]<d-15) first++;
+            Vector3 side=Side(i);
+            for(int j=0;j<across;j++)
+            {
+                Vector3 p=route[i]+side*Mathf.Lerp(-4,4,j/(float)(across-1))+Vector3.up*.087f;
+                float brightness=0;
+                for(int k=first;k<streetRouteIndices.Count;k++)
+                {
+                    if(routeDistance[streetRouteIndices[k]]>d+15) break;
+                    Vector3 delta=p-targets[k]; delta.y=0;
+                    float r=delta.magnitude;
+                    brightness+=Mathf.Exp(-r*r/42f)*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(8,13,r)));
+                }
+                vertices.Add(p); colors.Add(new Color(1,1,1,Mathf.Clamp01(brightness)));
+                if(i>0 && j>0)
+                {
+                    int n=(i-1)*across+j-1;
+                    triangles.AddRange(new[]{n,n+across,n+1,n+1,n+across,n+across+1});
+                }
+            }
+        }
+        var mesh=new Mesh{name="Permanent streetlight footprints",indexFormat=UnityEngine.Rendering.IndexFormat.UInt32};
+        mesh.SetVertices(vertices);mesh.SetColors(colors);mesh.SetTriangles(triangles,0);mesh.RecalculateBounds();
+        var go=MeshObject("Continuous distant streetlight pools",mesh,streetPoolMaterial);
+        var renderer=go.GetComponent<MeshRenderer>();
+        renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows=false;
+    }
     void UpdateStreetlights()
     {
         if (!playerCar || Time.time < nextStreetUpdate) return;
-        nextStreetUpdate = Time.time + .2f;
+        nextStreetUpdate = Time.time + .10f;
         for (int i=0;i<nearestStreet.Length;i++)
-        { nearestStreet[i]=-1; streetDistances[i]=82*82; }
+        { nearestStreet[i]=-1; streetDistances[i]=StreetLiveRange*StreetLiveRange; }
         for (int s=0;s<streetPositions.Count;s++)
         {
             float d=(streetPositions[s]-playerCar.position).sqrMagnitude;
@@ -802,6 +857,10 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (index<0) continue;
             light.transform.position=streetPositions[index];
             light.transform.rotation=Quaternion.LookRotation(streetDirections[index],Vector3.forward);
+            // Fade the real light before it leaves the pool. The permanent
+            // road illumination remains visible in the distance.
+            light.intensity=65*(1-Mathf.SmoothStep(0,1,
+                Mathf.InverseLerp(115,StreetLiveRange,Mathf.Sqrt(streetDistances[i]))));
         }
     }
 

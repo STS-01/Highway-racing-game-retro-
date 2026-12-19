@@ -48,11 +48,14 @@ public sealed class TougeWeather : MonoBehaviour
 
     void MakeSky()
     {
-        var shader = Shader.Find("Skybox/Cubemap");
+        // The visible sky is evaluated from a continuous direction rather
+        // than independently generated square faces. Keep a small cubemap
+        // only for environmental reflections and the fallback sky.
+        var procedural=Resources.Load<Shader>("TougeNightSky");
+        var shader=procedural && procedural.isSupported ? procedural : Shader.Find("Skybox/Cubemap");
         if (!shader) return;
         const int size = 256;
         skyMap = new Cubemap(size, TextureFormat.RGBA32, true);
-        var random = new System.Random(8301);
         Vector3 moon = new Vector3(.28f,.33f,.90f).normalized;
         var pixels = new Color[size*size];
         for (int f = 0; f < 6; f++)
@@ -72,8 +75,10 @@ public sealed class TougeWeather : MonoBehaviour
                     + Mathf.PerlinNoise(d.x*19+d.y*5+8,d.z*19+23)*.3f;
                 float veil = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.50f,.78f,cloud))
                     * Mathf.Clamp01(d.y*8) * .58f;
-                if (d.y > .04f && random.NextDouble() < .0018 * (1-veil))
-                    c += new Color(.40f,.48f,.62f) * (float)random.NextDouble();
+                // Deterministic directional stars in the fallback reflection map.
+                Vector3 cell=new Vector3(Mathf.Floor(d.x*180),Mathf.Floor(d.y*180),Mathf.Floor(d.z*180));
+                float star=Mathf.Repeat(Mathf.Sin(Vector3.Dot(cell,new Vector3(17.13f,53.71f,93.43f)))*43758.5453f,1);
+                if(d.y>.035f && star>.998f) c+=new Color(.40f,.48f,.62f)*(1-veil);
                 float distance = Vector3.Distance(d,moon);
                 float glow = Mathf.Exp(-distance*12)*.40f;
                 c += new Color(.60f,.69f,.86f)*glow;
@@ -90,8 +95,8 @@ public sealed class TougeWeather : MonoBehaviour
         }
         skyMap.Apply(true,true);
         sky = new Material(shader);
-        sky.SetTexture("_Tex",skyMap);
-        sky.SetColor("_Tint",new Color(.5f,.5f,.5f,1));
+        if(sky.HasProperty("_Tex")) sky.SetTexture("_Tex",skyMap);
+        if(sky.HasProperty("_Tint")) sky.SetColor("_Tint",new Color(.5f,.5f,.5f,1));
         RenderSettings.skybox = sky;
         RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
         RenderSettings.customReflectionTexture = skyMap;

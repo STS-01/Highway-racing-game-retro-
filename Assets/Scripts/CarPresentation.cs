@@ -21,6 +21,8 @@ public sealed class CarPresentation : MonoBehaviour
     readonly RaycastHit[] groundHits = new RaycastHit[12];
     Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
     readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
+    readonly List<Mesh> wheelMeshes = new List<Mesh>();
+    Material wheelBarrel, rimLip, tireMark;
     float lampAngle;
     Transform contactShadow;
     Mesh contactMesh;
@@ -188,12 +190,79 @@ public sealed class CarPresentation : MonoBehaviour
         internals.gameObject.SetActive(false);
         return internals;
     }
-    void TirePart(Transform parent, float radius, float width, Material mat)
+    // Lathe profile around the local X axle. Circumferential UVs follow
+    // the tread accurately, unlike a flat cylinder's cap texture.
+    void WheelLathe(Transform parent,string name,Vector2[] profile,Material mat)
     {
-        var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        go.transform.SetParent(parent,false); go.transform.localRotation = Quaternion.Euler(0,0,90);
-        go.transform.localScale = new Vector3(radius*2,width/2,radius*2);
-        go.GetComponent<Renderer>().sharedMaterial = mat; Destroy(go.GetComponent<Collider>());
+        const int sides=48;
+        var v=new List<Vector3>(); var uv=new List<Vector2>(); var t=new List<int>();
+        for(int k=0;k<profile.Length;k++)
+        for(int j=0;j<=sides;j++)
+        {
+            float a=j*2*Mathf.PI/sides;
+            v.Add(new Vector3(profile[k].x,Mathf.Cos(a)*profile[k].y,Mathf.Sin(a)*profile[k].y));
+            uv.Add(new Vector2(j/(float)sides,Mathf.InverseLerp(-TireWidth*.5f,TireWidth*.5f,profile[k].x)));
+            if(k==0 || j==0) continue;
+            int i=(k-1)*(sides+1)+j-1;
+            t.AddRange(new[]{i,i+1,i+sides+1,i+1,i+sides+2,i+sides+1});
+        }
+        var mesh=new Mesh{name=name};
+        mesh.SetVertices(v); mesh.SetUVs(0,uv); mesh.SetTriangles(t,0);
+        mesh.RecalculateNormals(); mesh.RecalculateBounds(); mesh.RecalculateTangents();
+        wheelMeshes.Add(mesh);
+        var go=new GameObject(name);go.transform.SetParent(parent,false);
+        go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterial=mat;
+    }
+    static Vector2 P(float x,float r) => new Vector2(x,r);
+    void BuildWheel(Transform wheel,float side)
+    {
+        float half=TireWidth*.5f;
+        WheelLathe(wheel,"Rounded radial tire",new[]{
+            P(-half,.191f),P(-half,.253f),P(-half+.007f,.283f),
+            P(-half+.026f,TireRadius),P(half-.026f,TireRadius),P(half-.007f,.283f),
+            P(half,.253f),P(half,.191f),P(-half,.191f)
+        },rubber);
+        // Open rim face with a dark recessed barrel, polished lip, eight
+        // raised alloy spokes, separate center cap and four lug nuts.
+        WheelLathe(wheel,"Recessed alloy barrel",new[]{
+            P(-half+.022f,.14f),P(-half+.022f,.196f),P(half-.022f,.196f),P(half-.022f,.14f),P(-half+.022f,.14f)
+        },wheelBarrel);
+        WheelLathe(wheel,"Polished outer rim",new[]{
+            P(-half-.003f,.174f),P(-half-.003f,.199f),P(-half+.015f,.204f),
+            P(half-.015f,.204f),P(half+.003f,.199f),P(half+.003f,.174f),
+            P(half-.017f,.174f),P(-half+.017f,.174f),P(-half-.003f,.174f)
+        },rimLip);
+        // Two thin raised molded bands on the sidewall; they rotate with
+        // the tire and leave the visibly textured tread area exposed.
+        foreach(float r in new[]{.228f,.272f})
+        {
+            float x=r>.25f ? half-.004f : half+.002f;
+            WheelLathe(wheel,"Molded sidewall band",new[]{
+                P(-x,r-.003f),P(-x-.001f,r+.002f),P(x+.001f,r+.002f),P(x,r-.003f),P(-x,r-.003f)
+            },tireMark);
+        }
+        // The outboard spoke face sits below the rim edge.
+        float face=side*(half-.006f);
+        for(int j=0;j<8;j++)
+        {
+            float a=j*45f;
+            Quaternion q=Quaternion.Euler(a,0,0);
+            Vector3 pos=new Vector3(face,0,0)+q*Vector3.up*.113f;
+            Box(wheel,"Alloy spoke",pos,new Vector3(.022f,.126f,.042f),metal,new Vector3(a,0,0));
+        }
+        // A dark brake disc behind the open spokes.
+        WheelLathe(wheel,"Recessed brake disc",new[]{
+            P(-.070f,.002f),P(-.070f,.155f),P(.070f,.155f),P(.070f,.002f),P(-.070f,.002f)
+        },wheelBarrel);
+        WheelLathe(wheel,"Center hub",new[]{
+            P(-half,.002f),P(-half,.060f),P(half,.060f),P(half,.002f),P(-half,.002f)
+        },metal);
+        for(int j=0;j<4;j++)
+        {
+            float a=j*90f+45f;
+            Vector3 pos=new Vector3(side*(half+.006f),0,0)+Quaternion.Euler(a,0,0)*Vector3.up*.039f;
+            Box(wheel,"Lug nut",pos,new Vector3(.016f,.016f,.016f),rimLip,new Vector3(a,0,0));
+        }
     }
     // The hatchback shell is sampled around each axle so the wheel opening
     // is part of the mesh, not a painted ring on top of a solid side wall.
@@ -313,7 +382,11 @@ public sealed class CarPresentation : MonoBehaviour
         dark=Mat(new Color(.025f,.032f,.04f),.28f);
         rubber=Mat(new Color(.085f,.09f,.095f),.18f);
         glass=Mat(new Color(.075f,.105f,.125f),.76f);
-        metal=Mat(new Color(.52f,.53f,.51f),.56f);
+        metal=Mat(new Color(.57f,.59f,.58f),.57f);
+        wheelBarrel=Mat(new Color(.055f,.060f,.065f),.28f);
+        rimLip=Mat(new Color(.76f,.77f,.75f),.72f);
+        rimLip.SetFloat("_Metallic",.30f);
+        tireMark=Mat(new Color(.115f,.12f,.125f),.19f);
         red=Mat(new Color(.32f,.012f,.008f),.55f);
         brakeLens=Mat(new Color(.65f,.018f,.008f),.7f);
         brakeLens.EnableKeyword("_EMISSION");
@@ -359,9 +432,7 @@ public sealed class CarPresentation : MonoBehaviour
             float x=i%2==0 ? -.75f : .75f, z=i<2 ? VisualAxleHalf : -VisualAxleHalf;
             mounts[i]=Group("Wheel mount",body); mounts[i].localPosition=new Vector3(x,TireRadius,z);
             wheels[i]=Group("Wheel rotation",mounts[i]);
-            TirePart(wheels[i],TireRadius,TireWidth,rubber);
-            TirePart(wheels[i],.195f,TireWidth+.008f,metal);
-            TirePart(wheels[i],.065f,TireWidth+.014f,dark);
+            BuildWheel(wheels[i],x<0 ? -1 : 1);
         }
         Material lampHousing=Mat(new Color(.105f,.115f,.13f),.32f);
         Material lidSeam=Mat(new Color(.35f,.35f,.32f),.42f);
@@ -627,6 +698,10 @@ public sealed class CarPresentation : MonoBehaviour
         }
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
         foreach(var tex in surfaceTextures) if(tex) Destroy(tex);
+        foreach(var mesh in wheelMeshes) if(mesh) Destroy(mesh);
+        if(wheelBarrel) Destroy(wheelBarrel);
+        if(rimLip) Destroy(rimLip);
+        if(tireMark) Destroy(tireMark);
         if(contactMesh) Destroy(contactMesh);
         if(contactMaterial) Destroy(contactMaterial);
     }
