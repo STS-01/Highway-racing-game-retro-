@@ -27,6 +27,7 @@ public sealed class DriveController : MonoBehaviour
     public bool OwnsCollider(Collider collider) => collider &&
         (collider.transform == transform || collider.transform.IsChildOf(transform));
     const float DriftEnter = 12f, DriftExit = 8f;
+    const float GripRecoveryAngle = 12f; // regain grip before the chassis is perfectly aligned
 
     CharacterController controller;
     BoxCollider footprint;
@@ -211,21 +212,32 @@ public sealed class DriveController : MonoBehaviour
             arcadeDirection = Mathf.Sign(steering);
             arcadeEntryWindow = 0;
         }
-        // Lock drift direction until a deliberate opposing steer aligns the
-        // chassis. Releasing Space, releasing W or centering A/D is not exit.
-        bool opposite = arcadeSlideLatched && arcadeDirection*steer < -.12f &&
-            arcadeDirection*steering < -.12f;
-        bool same = arcadeSlideLatched && arcadeDirection*steering > .12f;
+        // Opposite steering has two meanings: without Space it catches the
+        // slide; with Space it transfers the rear lock to the opposite drift.
+        // Use the driver's raw input so a switch does not wait for smoothed
+        // steering to cross zero, and never clear the latch during transfer.
+        bool oppositeInput = arcadeSlideLatched && arcadeDirection*steer < -.12f;
+        if (oppositeInput && handbrakePressed && !reversing && speed >= 2.5f)
+        {
+            arcadeDirection = Mathf.Sign(steer);
+            arcadeEntryWindow = 0;
+        }
+        bool opposite = arcadeSlideLatched && arcadeDirection*steer < -.12f;
+        bool lockedSteer = arcadeSlideLatched && handbrakePressed && arcadeDirection*steer > .12f;
+        // Preserve rear lock and drift strength even while the smoothed
+        // steering traverses the center during a direction change.
+        bool same = arcadeSlideLatched && (arcadeDirection*steering > .12f || lockedSteer);
+        if (lockedSteer) steerAmount = Mathf.Max(steerAmount,Mathf.Abs(steer));
         float moving = Mathf.SmoothStep(.55f,1,Mathf.InverseLerp(3,7,speed));
         float lockGoal = arcadeSlideLatched && !opposite && same && speed > 3.4f
             ? handbrake * Mathf.SmoothStep(0,1,Mathf.InverseLerp(3.4f,7,speed))
                 * Mathf.InverseLerp(.12f,.7f,steerAmount) : 0;
         handbrakeSlide = Mathf.MoveTowards(handbrakeSlide,lockGoal,
-            dt*(lockGoal > handbrakeSlide ? 7.5f : opposite ? 5f : 1.45f));
+            dt*(lockGoal > handbrakeSlide ? 7.5f : opposite ? 7f : 1.45f));
         float goal = arcadeSlideLatched && !opposite
             ? moving * (same ? Mathf.Lerp(.76f,1,steerAmount) : .76f) : 0;
         arcadeDrift = Mathf.MoveTowards(arcadeDrift,goal,
-            dt*(goal>arcadeDrift ? Mathf.Lerp(4.5f,7.5f,handbrakeSlide) : opposite ? 3.6f : 1.45f));
+            dt*(goal>arcadeDrift ? Mathf.Lerp(4.5f,7.5f,handbrakeSlide) : opposite ? 5.5f : 1.45f));
 
         // Speed is independent of the chassis yaw. Only pedals, slope and
         // modest rolling scrub change its magnitude, not an artificial
@@ -286,38 +298,44 @@ public sealed class DriveController : MonoBehaviour
             budget *= Mathf.Lerp(1,1.35f,handbrakeSlide);
             float maxTurn = Mathf.Min(Mathf.Lerp(2.6f,3.2f,handbrakeSlide),
                 Mathf.Min(newSpeed/radius,budget/Mathf.Max(newSpeed,1)));
-            // During a countersteer, unwind the chassis before reversing the
-            // travel arc. It still curves from driver input, never a road spline.
-            float pathSteer = opposite
-                ? Mathf.Lerp(steering,arcadeDirection*Mathf.Min(.55f,arcadeDrift),arcadeDrift) : steering;
-            float turnGoal = pathSteer*maxTurn;
-            arcadeTravelRate = Mathf.Lerp(arcadeTravelRate,turnGoal,1-Mathf.Exp(-14*dt));
             // Use the current travel direction (including rail collisions).
             float oldTravel = speed > .25f && !reversing
                 ? Mathf.Atan2(previousVelocity.x,previousVelocity.z)*Mathf.Rad2Deg : transform.eulerAngles.y;
+            float oldOffset = Mathf.DeltaAngle(oldTravel,transform.eulerAngles.y);
+            bool transferring = arcadeSlideLatched && !opposite && arcadeDirection*oldOffset < -.5f;
+            // Catching a drift gives the opposite input authority earlier.
+            // A handbrake transfer also starts bending the path immediately,
+            // but travel yaw still integrates continuously (no velocity snap).
+            float pathSteer = opposite
+                ? Mathf.Lerp(steering,steer,.5f)
+                : transferring && lockedSteer ? Mathf.Lerp(steering,steer,.7f) : steering;
+            float turnGoal = pathSteer*maxTurn;
+            arcadeTravelRate = Mathf.Lerp(arcadeTravelRate,turnGoal,1-Mathf.Exp(-14*dt));
             float travelYaw = oldTravel+arcadeTravelRate*dt*Mathf.Rad2Deg;
             velocity = Quaternion.Euler(0,travelYaw,0)*Vector3.forward*newSpeed;
-            float oldOffset = Mathf.DeltaAngle(oldTravel,transform.eulerAngles.y);
             float normalAngle = Mathf.Lerp(24f,38f,speedFactor);
             float lockAngle = Mathf.Lerp(43f,56f,speedFactor);
             float offsetGoal = arcadeSlideLatched && !opposite
                 ? arcadeDirection*arcadeDrift*Mathf.Lerp(normalAngle,lockAngle,handbrakeSlide) : 0;
             // Body follows the actual travel direction plus slide angle.
             // A latched offset survives Space release and neutral inputs.
-            // Only opposing steering unwinds it to zero.
-            // Build the slide quickly, then ease the final few degrees in.
-            // Countersteering and drift release retain their responsive rates.
+            // Opposite steering without Space catches the slide; Space plus
+            // opposite steering moves the target across zero continuously.
+            // Ease in at the new maximum angle rather than snapping the body.
             float error = Mathf.Abs(offsetGoal-oldOffset);
             bool buildingAngle = !opposite && arcadeDirection*oldOffset >= 0
                 && arcadeDirection*offsetGoal > arcadeDirection*oldOffset;
-            float step = dt*(opposite ? 100f : Mathf.Lerp(65f,110f,handbrakeSlide));
+            float step = dt*(opposite ? 135f : transferring ? 180f :
+                !arcadeSlideLatched ? 95f : Mathf.Lerp(65f,110f,handbrakeSlide));
             if (buildingAngle)
                 step = Mathf.Min(step,error*(1-Mathf.Exp(-Mathf.Lerp(8.5f,12f,handbrakeSlide)*dt)));
             float offset = error < .06f ? offsetGoal : Mathf.MoveTowards(oldOffset,offsetGoal,step);
             float bodyYaw = travelYaw+offset;
             yawRate = Mathf.DeltaAngle(transform.eulerAngles.y,bodyYaw)*Mathf.Deg2Rad/dt;
             transform.rotation = Quaternion.Euler(0,bodyYaw,0);
-            if (opposite && Mathf.Abs(offset) <= 2.5f && arcadeDrift <= .05f)
+            // At a moderate residual slip angle the tires can catch again.
+            // The normal steering path smoothly closes the remaining angle.
+            if (opposite && Mathf.Abs(offset) <= GripRecoveryAngle)
             {
                 arcadeSlideLatched = false;
                 arcadeDirection = arcadeDrift = handbrakeSlide = 0;
