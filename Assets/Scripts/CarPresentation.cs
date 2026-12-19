@@ -20,7 +20,9 @@ public sealed class CarPresentation : MonoBehaviour
     readonly Trail[] trails = new Trail[2];
     readonly TrailRenderer[] driftLightTrails = new TrailRenderer[2];
     Material driftLightMaterial;
-    bool bumperView;
+    bool bumperView, highSpeedLightTrails;
+    float visualFrontSteer;
+    const float LightTrailEnterSpeed = 90f/3.6f, LightTrailExitSpeed = 85f/3.6f;
     readonly RaycastHit[] groundHits = new RaycastHit[12];
     Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
     readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
@@ -472,7 +474,7 @@ public sealed class CarPresentation : MonoBehaviour
         driftLightMaterial=new Material(shader);
         for(int i=0;i<2;i++)
         {
-            var anchor=Group("Rear lamp drift stream",exterior);
+            var anchor=Group("Rear lamp light stream",exterior);
             anchor.localPosition=new Vector3(i==0 ? -.475f : .475f,.62f,-1.855f);
             var trail=anchor.gameObject.AddComponent<TrailRenderer>();
             trail.sharedMaterial=driftLightMaterial;
@@ -497,12 +499,16 @@ public sealed class CarPresentation : MonoBehaviour
     }
     void UpdateDriftLightTrails()
     {
-        bool drift=drive && drive.IsDrifting && !drive.ReverseGear && !bumperView;
+        // Hysteresis prevents the streams flickering near the speed threshold.
+        bool forward=drive && !drive.ReverseGear && Vector3.Dot(drive.WorldVelocity,transform.forward)>0;
+        highSpeedLightTrails=forward && drive.Speed >=
+            (highSpeedLightTrails ? LightTrailExitSpeed : LightTrailEnterSpeed);
+        bool emit=forward && !bumperView && (drive.IsDrifting || highSpeedLightTrails);
         foreach(var trail in driftLightTrails)
         {
             if(!trail) continue;
-            if(drift && !trail.emitting) trail.Clear();
-            trail.emitting=drift;
+            if(emit && !trail.emitting) trail.Clear();
+            trail.emitting=emit;
         }
     }
     void BuildContactShadow()
@@ -630,7 +636,6 @@ public sealed class CarPresentation : MonoBehaviour
         float forward=Vector3.Dot(drive.WorldVelocity,transform.forward);
         for (int i=0;i<4;i++)
         {
-            mounts[i].localRotation=Quaternion.Euler(0,i<2 ? drive.Steering*Mathf.Lerp(48,24,Mathf.Clamp01(drive.Speed/30)) : 0,0);
             float rollingSpeed = i < 2 ? forward : forward * (1 + drive.RearWheelSpin) * (1-drive.Handbrake);
             wheels[i].Rotate(rollingSpeed/TireRadius*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
@@ -645,6 +650,26 @@ public sealed class CarPresentation : MonoBehaviour
             // spacing isolated particles farther apart at highway speed.
             e.rateOverDistance=slide*1.7f;
         }
+    }
+
+    // Presentation only: the physical steering stays entirely under A/D.
+    // Aim the visible front axle toward the travel vector during a slide.
+    // This also swings the wheels smoothly across center during a drift transfer.
+    void UpdateVisualSteering()
+    {
+        if (!body || !drive) return;
+        float gripAngle=drive.Steering*Mathf.Lerp(48,24,Mathf.Clamp01(drive.Speed/30));
+        float slideBlend=!drive.ReverseGear && drive.Speed>2.5f
+            ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(.04f,.55f,drive.ArcadeDrift)) : 0;
+        Vector3 localTravel=body.InverseTransformDirection(drive.WorldVelocity);
+        float slip=localTravel.sqrMagnitude>.01f
+            ? Mathf.Atan2(localTravel.x,localTravel.z)*Mathf.Rad2Deg : 0;
+        float maxCountersteer=Mathf.Lerp(43,34,Mathf.InverseLerp(5,30,drive.Speed));
+        float driftAngle=Mathf.Clamp(slip*.96f,-maxCountersteer,maxCountersteer);
+        float target=Mathf.Lerp(gripAngle,driftAngle,slideBlend);
+        visualFrontSteer=Mathf.Lerp(visualFrontSteer,target,1-Mathf.Exp(-18*Time.deltaTime));
+        for(int i=0;i<2;i++)
+            if(mounts[i]) mounts[i].localRotation=Quaternion.Euler(0,visualFrontSteer,0);
     }
 
     struct TrackPoint
@@ -688,6 +713,7 @@ public sealed class CarPresentation : MonoBehaviour
     void LateUpdate()
     {
         if (!drive) return;
+        UpdateVisualSteering();
         UpdateDriftLightTrails();
         if(trails[0]==null) return;
         bool sliding=drive.Speed>2.5f && (drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);

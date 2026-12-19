@@ -267,6 +267,14 @@ public sealed class DriveController : MonoBehaviour
             signedSpeed += grade*dt;
         // Rear lock is a rotation tool, not a second service brake.
         signedSpeed = Mathf.MoveTowards(signedSpeed,0,handbrake*1.05f*dt);
+        // Sustained slides trade momentum for lateral tire scrub. Power can
+        // reduce the loss but never accelerate a latched drift, even downhill.
+        // Cap the net speed rather than double-counting normal braking/coast.
+        if (arcadeSlideLatched && !reversing)
+        {
+            float scrub = Mathf.Lerp(.40f,.85f,arcadeDrift) + .20f*handbrake;
+            signedSpeed = Mathf.Min(signedSpeed,Mathf.Max(0,speed-scrub*dt));
+        }
         signedSpeed = Mathf.Clamp(signedSpeed,-maxSpeed*.30f,maxSpeed);
         // Uphill braking must not accidentally select reverse.
         if (!reversing && signedSpeed < 0) signedSpeed = 0;
