@@ -10,7 +10,8 @@ public sealed class CarPresentation : MonoBehaviour
     public const float VisualAxleHalf = 1.10f * LengthScale;
     public const float TireRadius = .31f; // smaller tire, same width
     public const float BodyDrop = .055f;
-    const float ArchCenter = TireRadius + BodyDrop, ArchRadius = .385f;
+    const float ArchCenter = TireRadius + BodyDrop - .020f, ArchRadius = .355f;
+    const float TireWidth = .23f;
     Transform exterior, cabin, body;
     readonly Transform[] mounts = new Transform[4], wheels = new Transform[4], pods = new Transform[2];
     readonly Light[] lamps = new Light[2];
@@ -213,7 +214,7 @@ public sealed class CarPresentation : MonoBehaviour
         section.x=z;
         float d=Mathf.Abs(Mathf.Abs(z)-1.10f)*LengthScale;
         float flare=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.22f,.53f,d));
-        section.y+=.045f*flare;
+        section.y+=.055f*flare;
         return section;
     }
     void WheelCutShell()
@@ -255,10 +256,10 @@ public sealed class CarPresentation : MonoBehaviour
                 for(int k=0;k<2;k++)
                 {
                     int band=strip+k;
-                    float r=band==0 ? ArchRadius-.008f : band==1 ? ArchRadius+.005f : ArchRadius+.032f;
+                    float r=band==0 ? ArchRadius-.006f : band==1 ? ArchRadius+.004f : ArchRadius+.023f;
                     float along=z+Mathf.Cos(a)*r/LengthScale;
                     Vector4 shell=ShellAt(along);
-                    float x=shell.y+(band==1 ? .009f : band==0 ? -.020f : -.006f);
+                    float x=shell.y+(band==1 ? .008f : band==0 ? -.025f : -.006f);
                     float y=Mathf.Min(shell.w-.012f,ArchCenter+Mathf.Sin(a)*r);
                     v.Add(new Vector3(side*x,y,along));
                 }
@@ -272,11 +273,40 @@ public sealed class CarPresentation : MonoBehaviour
             MeshPart(exterior,strip==0 ? "Inner wheel arch return" : "Rounded painted fender",v.ToArray(),t.ToArray(),strip==0 ? dark : paint);
         }
     }
+    void BuildWheelWell(float side,float z)
+    {
+        // Independent dark tubs close the view across the car without
+        // joining the outer painted arch to the rotating tire.
+        const int segments=24;
+        var v=new List<Vector3>(); var t=new List<int>();
+        const float innerX=.45f, outerX=.85f;
+        const float linerRadius=.386f;
+        for(int j=0;j<=segments;j++)
+        {
+            float a=Mathf.PI*j/segments;
+            float y=ArchCenter+Mathf.Sin(a)*linerRadius;
+            float along=z+Mathf.Cos(a)*linerRadius/LengthScale;
+            v.Add(new Vector3(side*innerX,y,along));
+            v.Add(new Vector3(side*outerX,y,along));
+            if(j>0)
+            {
+                int q=(j-1)*2;
+                // Both faces remain dark from inside and outside the well.
+                t.AddRange(new[]{q,q+1,q+2,q+1,q+3,q+2});
+            }
+        }
+        int count=v.Count, faceCount=t.Count;
+        v.AddRange(v.ToArray());
+        for(int i=0;i<faceCount;i+=3) t.AddRange(new[]{t[i+2]+count,t[i+1]+count,t[i]+count});
+        MeshPart(exterior,"Curved inner wheel well",v.ToArray(),t.ToArray(),dark);
+        Box(exterior,"Wheel well back panel",new Vector3(side*.43f,.39f,z),
+            new Vector3(.06f,.48f,.89f),dark);
+    }
     public void Build(Transform bodyRoot)
     {
         body=bodyRoot; exterior=Group("Exterior",body); cabin=Group("Cabin",exterior);
-        // Only front-to-back body dimensions change. Wheel diameters,
-        // tire width and track width are unchanged.
+        // Body styling and visual tire width change independently of the
+        // suspension mounts, collision footprint and driving physics.
         exterior.localScale = new Vector3(1,1,LengthScale);
         exterior.localPosition=Vector3.down*BodyDrop;
         paint=Mat(new Color(.89f,.87f,.81f),.47f); paint.SetFloat("_Metallic",.13f);
@@ -292,6 +322,7 @@ public sealed class CarPresentation : MonoBehaviour
         TextureMaterial(paint,0); TextureMaterial(rubber,1); TextureMaterial(metal,2);
         TextureMaterial(brakeLens,3); TextureMaterial(lens,3);
         WheelCutShell();
+        Box(exterior,"Black inner chassis",new Vector3(0,.36f,0),new Vector3(.88f,.25f,3.30f),dark);
         Hull(cabin,"Cabin and roof",new[] {
             new Vector4(-1.42f,.70f,.74f,.81f), new Vector4(-.83f,.62f,.75f,1.30f),
             new Vector4(.12f,.62f,.75f,1.33f), new Vector4(.79f,.70f,.74f,.83f)
@@ -316,6 +347,7 @@ public sealed class CarPresentation : MonoBehaviour
                     new Vector3(.125f,.115f,.025f),brakeLens);
             Box(exterior,"Rear reflector",new Vector3(side*.57f,.37f,-1.855f),new Vector3(.18f,.045f,.018f),red);
             Arch(side,1.10f); Arch(side,-1.10f);
+            BuildWheelWell(side,1.10f); BuildWheelWell(side,-1.10f);
         }
         Box(exterior,"Rear light panel",new Vector3(0,.61f,-1.795f),new Vector3(.47f,.17f,.035f),dark);
         Box(exterior,"Rear plate",new Vector3(0,.48f,-1.858f),new Vector3(.34f,.10f,.018f),metal);
@@ -327,9 +359,9 @@ public sealed class CarPresentation : MonoBehaviour
             float x=i%2==0 ? -.75f : .75f, z=i<2 ? VisualAxleHalf : -VisualAxleHalf;
             mounts[i]=Group("Wheel mount",body); mounts[i].localPosition=new Vector3(x,TireRadius,z);
             wheels[i]=Group("Wheel rotation",mounts[i]);
-            TirePart(wheels[i],TireRadius,.18f,rubber);
-            TirePart(wheels[i],.195f,.19f,metal);
-            TirePart(wheels[i],.065f,.20f,dark);
+            TirePart(wheels[i],TireRadius,TireWidth,rubber);
+            TirePart(wheels[i],.195f,TireWidth+.008f,metal);
+            TirePart(wheels[i],.065f,TireWidth+.014f,dark);
         }
         Material lampHousing=Mat(new Color(.105f,.115f,.13f),.32f);
         Material lidSeam=Mat(new Color(.35f,.35f,.32f),.42f);
@@ -570,7 +602,7 @@ public sealed class CarPresentation : MonoBehaviour
             int after=i+1<points.Count && points[i+1].connected ? i+1 : i;
             Vector3 tangent=points[after].point-points[before].point;
             if (tangent.sqrMagnitude<.00001f) tangent=transform.forward;
-            Vector3 side=Vector3.Cross(points[i].normal,tangent).normalized*.105f;
+            Vector3 side=Vector3.Cross(points[i].normal,tangent).normalized*(TireWidth*.5f);
             vertices.Add(points[i].point-side); vertices.Add(points[i].point+side);
             uv.Add(new Vector2(0,.5f)); uv.Add(new Vector2(1,.5f));
             float alpha=.76f*Mathf.Clamp01((16-(Time.time-points[i].time))/3);
