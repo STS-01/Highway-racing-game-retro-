@@ -38,6 +38,7 @@ public sealed class DriveController : MonoBehaviour
     Vector3 velocity;
     float yawRate, steering, handbrake, pedal, vertical, reverseTime;
     bool reverseSelected, reverseBraking;
+    bool arcadeSlideLatched, handbrakeWasPressed;
     float rearWheelSpin;
     float arcadeDrift, arcadeDirection, arcadeEntryWindow, arcadeTravelRate;
     // Rear-lock rotation assist with a short, progressive grip recovery.
@@ -77,7 +78,7 @@ public sealed class DriveController : MonoBehaviour
         // Reverse driving and near-zero speeds do not count as drifting.
         bool eligible = Speed > 5 && Vector3.Dot(velocity, transform.forward) > 1;
         float angle = Mathf.Abs(DriftAngle);
-        IsDrifting = eligible && angle >= (IsDrifting ? DriftExit : DriftEnter);
+        IsDrifting = arcadeSlideLatched && eligible && angle >= (IsDrifting ? DriftExit : DriftEnter);
     }
 
     void Update()
@@ -165,6 +166,8 @@ public sealed class DriveController : MonoBehaviour
             velocity = Vector3.zero;
         }
         arcadeDrift = arcadeDirection = arcadeEntryWindow = arcadeTravelRate = handbrakeSlide = 0;
+        arcadeSlideLatched = false;
+        handbrakeWasPressed = handbrakePressed;
         rearWheelSpin = 0;
         gear = 1; shiftTime = 0;
         rpm = Mathf.MoveTowards(rpm,Mathf.Clamp(900+speed*360,900,5500),13000*dt);
@@ -175,7 +178,7 @@ public sealed class DriveController : MonoBehaviour
         return true;
     }
 
-    // Original arcade handling: pedal timing primes a slide; steering bends
+    // Space alone arms a slide; steering bends
     // world velocity and the chassis develops a separate, smoothly changing
     // heading offset. No road following, snap-to-apex or scripted route.
     void SimulateArcade(float dt, float throttle, float brake, float steer, bool handbrakePressed)
@@ -188,41 +191,41 @@ public sealed class DriveController : MonoBehaviour
         steering = Mathf.MoveTowards(steering,steer,dt*(Mathf.Abs(steer) < .01f ? 9 : 8));
         handbrake = Mathf.MoveTowards(handbrake,handbrakePressed ? 1 : 0,dt*(handbrakePressed ? 14 : 20));
         pedal = Mathf.MoveTowards(pedal,brake,dt*(brake > pedal ? 7 : 9));
-        // Brake or lift ahead of a corner, then steer in and reapply power.
-        // The input window survives a brief brake-to-throttle transition.
+        // Only a fresh handbrake press arms drift entry. Neither coasting
+        // nor the service brake changes the normal grip steering mode.
+        bool freshHandbrake = handbrakePressed && !handbrakeWasPressed;
+        handbrakeWasPressed = handbrakePressed;
         arcadeEntryWindow = Mathf.Max(0,arcadeEntryWindow-dt);
-        float entrySpeed = handbrakePressed ? 3.4f : 4.5f;
-        if (!reversing && speed > entrySpeed && (brake > .01f || throttle < .01f || handbrakePressed))
-            arcadeEntryWindow = .48f;
+        if (freshHandbrake && !arcadeSlideLatched && !reversing) arcadeEntryWindow = .45f;
         float steerAmount = Mathf.Abs(steering);
-        bool entry = !reversing && speed > entrySpeed && steerAmount > .24f && arcadeEntryWindow > 0;
-        if (arcadeDrift < .08f)
-            arcadeDirection = entry ? Mathf.Sign(steering) : 0;
-        bool opposite = arcadeDirection*steering < -.12f;
-        bool same = arcadeDirection*steering > .12f;
-        float moving = Mathf.SmoothStep(0,1,Mathf.InverseLerp(3,7,speed));
-
-        // Normal drift is the existing lift/brake entry. Space also unloads
-        // the rear axle: increase rotation and reduce the path radius only
-        // while steering into the slide. On release, return to normal grip
-        // progressively, without snapping the travel direction or body yaw.
-        float lockGoal = !reversing && !opposite && same && speed > 3.4f
+        if (arcadeSlideLatched && (reversing || speed < 2.5f))
+        {
+            arcadeSlideLatched = false;
+            arcadeDirection = arcadeDrift = handbrakeSlide = arcadeEntryWindow = 0;
+        }
+        if (!arcadeSlideLatched && !reversing && speed > 3.4f &&
+            steerAmount > .24f && Mathf.Abs(steer) > .01f &&
+            steering*steer > 0 && arcadeEntryWindow > 0)
+        {
+            arcadeSlideLatched = true;
+            arcadeDirection = Mathf.Sign(steering);
+            arcadeEntryWindow = 0;
+        }
+        // Lock drift direction until a deliberate opposing steer aligns the
+        // chassis. Releasing Space, releasing W or centering A/D is not exit.
+        bool opposite = arcadeSlideLatched && arcadeDirection*steer < -.12f &&
+            arcadeDirection*steering < -.12f;
+        bool same = arcadeSlideLatched && arcadeDirection*steering > .12f;
+        float moving = Mathf.SmoothStep(.55f,1,Mathf.InverseLerp(3,7,speed));
+        float lockGoal = arcadeSlideLatched && !opposite && same && speed > 3.4f
             ? handbrake * Mathf.SmoothStep(0,1,Mathf.InverseLerp(3.4f,7,speed))
                 * Mathf.InverseLerp(.12f,.7f,steerAmount) : 0;
-        float lockRecovery = opposite || reversing || speed < 3 ? 5f : same ? 1.45f : 2.8f;
         handbrakeSlide = Mathf.MoveTowards(handbrakeSlide,lockGoal,
-            dt*(lockGoal > handbrakeSlide ? 7.5f : lockRecovery));
-        float goal = 0;
-        if (!reversing && !opposite)
-        {
-            if (entry && same) goal = moving * Mathf.Lerp(.68f,1,steerAmount);
-            else if (same && throttle > .01f && arcadeDrift > .08f)
-                goal = moving * Mathf.Lerp(.55f,1,steerAmount);
-        }
-        float fade = opposite ? 3.6f : speed < 3 ? 5f : same ? 1.45f : 2.0f;
+            dt*(lockGoal > handbrakeSlide ? 7.5f : opposite ? 5f : 1.45f));
+        float goal = arcadeSlideLatched && !opposite
+            ? moving * (same ? Mathf.Lerp(.76f,1,steerAmount) : .76f) : 0;
         arcadeDrift = Mathf.MoveTowards(arcadeDrift,goal,
-            dt*(goal>arcadeDrift ? Mathf.Lerp(4.5f,7.5f,handbrakeSlide) : fade));
-        if (arcadeDrift < .001f && !entry) arcadeDirection = 0;
+            dt*(goal>arcadeDrift ? Mathf.Lerp(4.5f,7.5f,handbrakeSlide) : opposite ? 3.6f : 1.45f));
 
         // Speed is independent of the chassis yaw. Only pedals, slope and
         // modest rolling scrub change its magnitude, not an artificial
@@ -261,6 +264,8 @@ public sealed class DriveController : MonoBehaviour
         if (signedSpeed < -.01f)
         {
             arcadeDrift = arcadeDirection = arcadeTravelRate = handbrakeSlide = 0;
+            arcadeSlideLatched = false;
+            arcadeEntryWindow = 0;
             yawRate = -steering*Mathf.Min(newSpeed/4.0f,1.4f);
             transform.Rotate(0,yawRate*dt*Mathf.Rad2Deg,0,Space.World);
             velocity = -transform.forward*newSpeed;
@@ -295,10 +300,11 @@ public sealed class DriveController : MonoBehaviour
             float oldOffset = Mathf.DeltaAngle(oldTravel,transform.eulerAngles.y);
             float normalAngle = Mathf.Lerp(24f,38f,speedFactor);
             float lockAngle = Mathf.Lerp(43f,56f,speedFactor);
-            float offsetGoal = arcadeDirection*arcadeDrift*Mathf.Lerp(normalAngle,lockAngle,handbrakeSlide);
+            float offsetGoal = arcadeSlideLatched && !opposite
+                ? arcadeDirection*arcadeDrift*Mathf.Lerp(normalAngle,lockAngle,handbrakeSlide) : 0;
             // Body follows the actual travel direction plus slide angle.
-            // Same-direction throttle and steering preserve the slide after
-            // releasing Space; countersteer or neutral unwinds it smoothly.
+            // A latched offset survives Space release and neutral inputs.
+            // Only opposing steering unwinds it to zero.
             // Build the slide quickly, then ease the final few degrees in.
             // Countersteering and drift release retain their responsive rates.
             float error = Mathf.Abs(offsetGoal-oldOffset);
@@ -311,11 +317,19 @@ public sealed class DriveController : MonoBehaviour
             float bodyYaw = travelYaw+offset;
             yawRate = Mathf.DeltaAngle(transform.eulerAngles.y,bodyYaw)*Mathf.Deg2Rad/dt;
             transform.rotation = Quaternion.Euler(0,bodyYaw,0);
+            if (opposite && Mathf.Abs(offset) <= 2.5f && arcadeDrift <= .05f)
+            {
+                arcadeSlideLatched = false;
+                arcadeDirection = arcadeDrift = handbrakeSlide = 0;
+                arcadeEntryWindow = 0;
+            }
         }
         else
         {
             velocity = Vector3.zero;
-            yawRate = arcadeTravelRate = handbrakeSlide = 0;
+            yawRate = arcadeTravelRate = handbrakeSlide = arcadeDrift = arcadeDirection = 0;
+            if (arcadeSlideLatched) arcadeEntryWindow = 0;
+            arcadeSlideLatched = false;
         }
         rearWheelSpin = Mathf.MoveTowards(rearWheelSpin,arcadeDrift*throttle*(1-handbrake)*.35f,dt*4);
         // Gear and revs remain an arcade estimate, using speed and wheelspin.
@@ -338,7 +352,7 @@ public sealed class DriveController : MonoBehaviour
     // Shared collision and grounding path for forward and reverse.
     void MoveVehicle(float dt, bool noPedals)
     {
-        ResolveRailOverlap();
+        ResolveObstacleOverlap();
         // Avoid repeatedly pushing a stationary controller down the grade.
         // Airborne cars still settle onto the road before the hold engages.
         if (noPedals && velocity.sqrMagnitude < .000001f && controller.isGrounded)
@@ -349,7 +363,7 @@ public sealed class DriveController : MonoBehaviour
         vertical = controller.isGrounded ? -2 : vertical - 24 * dt;
         wallNormal = Vector3.zero;
         hitGuardrail = false;
-        Vector3 movement = SweepRail(velocity * dt, dt);
+        Vector3 movement = SweepObstacles(velocity * dt, dt);
         var hit = controller.Move(movement + Vector3.up * vertical * dt);
         if ((hit & CollisionFlags.Sides) != 0)
         {
@@ -377,6 +391,8 @@ public sealed class DriveController : MonoBehaviour
 
     static bool IsRail(Collider c) => c && c.name.StartsWith("GuardrailCollision");
 
+    static bool IsObstacle(Collider c) => IsRail(c) || (c && c.name == "Convenience store");
+
     Vector3 RailContactNormal(Collider rail, Vector3 contact, Vector3 fallback)
     {
         var world = rail.GetComponentInParent<PrototypeWorld>();
@@ -386,63 +402,92 @@ public sealed class DriveController : MonoBehaviour
         return normal;
     }
 
-    void ResolveRailOverlap()
+    // The footprint extends beyond the controller capsule. Resolve actual
+    // overlap before moving, including when steering rotates a bumper into
+    // a wall. Never cancel velocity that is taking the car away from it.
+    void ResolveObstacleOverlap()
     {
-        Vector3 center = transform.TransformPoint(FootCenter);
-        int count = Physics.OverlapBoxNonAlloc(center, FootHalf, overlapHits, transform.rotation,
-            ~0, QueryTriggerInteraction.Ignore);
-        for (int i = 0; i < count; i++)
+        for (int pass=0;pass<2;pass++)
         {
-            Collider rail = overlapHits[i];
-            if (!IsRail(rail)) continue;
-            if (!Physics.ComputePenetration(footprint, transform.TransformPoint(FootCenter), transform.rotation,
-                rail, rail.transform.position, rail.transform.rotation, out Vector3 normal, out float depth)) continue;
-            if (Mathf.Abs(normal.y) > .85f) continue;
-            normal = RailContactNormal(rail,transform.TransformPoint(FootCenter),normal);
-            if (normal.sqrMagnitude < .5f) continue;
-            railVisualContactTime = .15f;
-            controller.Move(normal * (Mathf.Min(depth,.4f) + .015f));
-            float into = Vector3.Dot(velocity,normal);
-            if (into < 0) velocity -= normal * into;
+            Vector3 center = transform.TransformPoint(FootCenter);
+            int count = Physics.OverlapBoxNonAlloc(center, FootHalf, overlapHits, transform.rotation,
+                ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                Collider obstacle = overlapHits[i];
+                if (!IsObstacle(obstacle)) continue;
+                center = transform.TransformPoint(FootCenter);
+                if (!Physics.ComputePenetration(footprint, center, transform.rotation,
+                    obstacle, obstacle.transform.position, obstacle.transform.rotation,
+                    out Vector3 normal, out float depth)) continue;
+                if (Mathf.Abs(normal.y) > .85f && !IsRail(obstacle)) continue;
+                normal = IsRail(obstacle) ? RailContactNormal(obstacle,center,normal) :
+                    Vector3.ProjectOnPlane(normal,Vector3.up).normalized;
+                if (normal.sqrMagnitude < .5f) continue;
+                if (IsRail(obstacle)) railVisualContactTime = .15f;
+                controller.Move(normal * (Mathf.Min(depth,.30f) + .015f));
+                float into = Vector3.Dot(velocity,normal);
+                if (into < 0) velocity -= normal * into;
+            }
         }
     }
 
-    Vector3 SweepRail(Vector3 movement, float dt)
+    Vector3 ObstacleNormal(RaycastHit hit, Vector3 center)
     {
-        float distance = movement.magnitude;
-        if (distance < .00001f) return movement;
-        Vector3 direction = movement / distance;
-        int count = Physics.BoxCastNonAlloc(transform.TransformPoint(FootCenter), FootHalf,
-            direction, sweepHits, transform.rotation, distance + .025f, ~0, QueryTriggerInteraction.Ignore);
-        float nearest = distance + .025f;
-        Vector3 normal = Vector3.zero;
-        for (int i = 0; i < count; i++)
+        if (hit.distance > .0001f)
         {
-            var h = sweepHits[i];
-            if (!IsRail(h.collider) || h.distance >= nearest) continue;
-            // For a cast that starts in contact, Unity can return distance=0
-            // and -direction instead of the rail's true side normal.
-            bool initialContact = h.distance <= .0001f;
-            Vector3 contact = initialContact ? transform.TransformPoint(FootCenter) : h.point;
-            Vector3 n = RailContactNormal(h.collider,contact,initialContact ? Vector3.zero : h.normal);
-            if (n.sqrMagnitude < .5f || Vector3.Dot(direction,n) >= -.0001f) continue;
-            nearest = h.distance; normal = n;
+            // For rails use the actual continuous path, including its caps.
+            if (IsRail(hit.collider)) return RailContactNormal(hit.collider,hit.point,hit.normal);
+            return Vector3.ProjectOnPlane(hit.normal,Vector3.up).normalized;
         }
-        if (normal == Vector3.zero) return movement;
-        railVisualContactTime = .15f;
-        float allowed = Mathf.Clamp(nearest - .02f,0,distance);
-        Vector3 remainder = Vector3.ProjectOnPlane(direction * (distance-allowed),normal);
-        float into = Vector3.Dot(velocity,normal);
-        if (into < 0) velocity -= normal * into;
-        // A light rail scrape should guide the car along the rail.
-        if (velocity.sqrMagnitude > 9 && Vector3.Dot(transform.forward,normal) < -.05f
-            && Vector3.Dot(velocity,transform.forward) > 0)
+        // A zero-distance cast can return -castDirection even when moving
+        // out of contact. Do not treat that synthetic normal as a wall.
+        if (IsRail(hit.collider))
+            return RailContactNormal(hit.collider,center,Vector3.zero);
+        if (Physics.ComputePenetration(footprint,center,transform.rotation,
+            hit.collider,hit.collider.transform.position,hit.collider.transform.rotation,
+            out Vector3 normal,out _))
+            return Vector3.ProjectOnPlane(normal,Vector3.up).normalized;
+        return Vector3.ProjectOnPlane(center-hit.collider.ClosestPoint(center),Vector3.up).normalized;
+    }
+
+    Vector3 SweepObstacles(Vector3 movement, float dt)
+    {
+        Vector3 traveled = Vector3.zero;
+        Vector3 center = transform.TransformPoint(FootCenter);
+        // Recast the slide remainder so a corner or second barrier cannot
+        // trap the footprint while the capsule moves along the first wall.
+        for (int pass=0;pass<3;pass++)
         {
-            Quaternion along = Quaternion.LookRotation(velocity.normalized,Vector3.up);
-            transform.rotation = Quaternion.RotateTowards(transform.rotation,along,65f*dt);
-            yawRate = Mathf.MoveTowards(yawRate,0,3f*dt);
+            float distance = movement.magnitude;
+            if (distance < .00001f) break;
+            Vector3 direction = movement / distance;
+            int count = Physics.BoxCastNonAlloc(center+traveled, FootHalf,
+                direction, sweepHits, transform.rotation, distance + .025f, ~0, QueryTriggerInteraction.Ignore);
+            float nearest = distance + .025f;
+            Vector3 normal = Vector3.zero;
+            bool rail = false;
+            for (int i = 0; i < count; i++)
+            {
+                var h = sweepHits[i];
+                if (!IsObstacle(h.collider) || h.distance >= nearest) continue;
+                Vector3 n = ObstacleNormal(h,center+traveled);
+                if (n.sqrMagnitude < .5f || Vector3.Dot(direction,n) >= -.0001f) continue;
+                nearest = h.distance; normal = n; rail = IsRail(h.collider);
+            }
+            if (normal == Vector3.zero) { traveled += movement; break; }
+            if (rail) railVisualContactTime = .15f;
+            float allowed = Mathf.Clamp(nearest - .02f,0,distance);
+            traveled += direction * allowed;
+            movement = Vector3.ProjectOnPlane(direction * (distance-allowed),normal);
+            float into = Vector3.Dot(velocity,normal);
+            if (into < 0) velocity -= normal * into;
+            // Do not rotate the footprint here: a yaw correction after the
+            // sweep could put the bumper back through the wall. The next
+            // steering step uses the collision-adjusted travel direction.
+            if (rail) yawRate = Mathf.MoveTowards(yawRate,0,3f*dt);
         }
-        return direction * allowed + remainder;
+        return traveled;
     }
 
     // Only road, shoulder, terrain and the two paved stage areas may

@@ -9,7 +9,9 @@ public sealed class CourseDetails : MonoBehaviour
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube); go.name = name;
         go.transform.SetParent(transform, false); go.transform.position = pos;
         go.transform.rotation = rot; go.transform.localScale = size;
-        go.GetComponent<Renderer>().sharedMaterial = mat; Destroy(go.GetComponent<Collider>());
+        go.GetComponent<Renderer>().sharedMaterial = mat;
+        // Decorations must never obstruct the car, even during their creation frame.
+        var collider=go.GetComponent<Collider>(); collider.enabled=false; Destroy(collider);
     }
     Vector3 Side(List<Vector3> route, int i)
     {
@@ -21,6 +23,7 @@ public sealed class CourseDetails : MonoBehaviour
         post = PrototypeWorld.Surface(new Color(.32f,.35f,.36f),.45f);
         sign = PrototypeWorld.Surface(new Color(.12f,.21f,.25f),.3f);
         bright = PrototypeWorld.Surface(new Color(.95f,.72f,.20f),.3f);
+        var world=GetComponent<PrototypeWorld>();
         for (int i = 0; i < route.Count - 1; i += 6)
         {
             Vector3 side = Side(route,i), p = route[i];
@@ -28,7 +31,7 @@ public sealed class CourseDetails : MonoBehaviour
             var rot = Quaternion.LookRotation(forward,Vector3.up);
             for (int s = -1; s <= 1; s += 2)
             {
-                Vector3 at = p + side * (s * 4.55f);
+                Vector3 at = p + side * (s * (world ? world.RailOffset(i) : 4.55f));
                 Block("Rail post",at + Vector3.up*.42f,rot,new Vector3(.14f,.94f,.14f),post);
                 if (i % 18 == 0)
                     Block("Reflector",at + Vector3.up*1.04f,rot,new Vector3(.12f,.15f,.12f),bright);
@@ -48,8 +51,8 @@ public sealed class CourseDetails : MonoBehaviour
         Vector3 p = route[i], side = Side(route,i);
         Quaternion rot = Quaternion.LookRotation(Vector3.Cross(side,Vector3.up),Vector3.up);
         for (int s = -1; s <= 1; s += 2)
-            Block(label+" pillar",p+side*(s*4.5f)+Vector3.up*2.6f,rot,new Vector3(.32f,5.2f,.32f),post);
-        Block(label+" gantry",p+Vector3.up*5.2f,rot,new Vector3(9.4f,.8f,.32f),sign);
+            Block(label+" pillar",p+side*(s*8.4f)+Vector3.up*2.6f,rot,new Vector3(.32f,5.2f,.32f),post);
+        Block(label+" gantry",p+Vector3.up*5.2f,rot,new Vector3(17.2f,.8f,.32f),sign);
         var text = new GameObject(label); text.transform.SetParent(transform,false);
         text.transform.position = p + Vector3.up*5.2f - rot*Vector3.forward*.18f;
         text.transform.rotation = rot;

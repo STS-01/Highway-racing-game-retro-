@@ -1062,6 +1062,13 @@ public sealed class PrototypeWorld : MonoBehaviour
     // Track the actual barrier centerline rather than trusting an edge/vertex
     // collision normal from the physics engine. In particular, an initial
     // box-cast overlap can report the opposite of the travel direction.
+    // Flare the ends away from the entrance/exit lanes and gantry supports.
+    public float RailOffset(int i)
+    {
+        float endDistance=Mathf.Min(routeDistance[i],routeDistance[routeDistance.Count-1]-routeDistance[i]);
+        return 4.55f+2.15f*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,16,endDistance)));
+    }
+
     public Vector3 RailNormal(Collider barrier, Vector3 contact, Vector3 carCenter)
     {
         if (!railPaths.TryGetValue(barrier, out var path)) return Vector3.zero;
@@ -1069,6 +1076,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         Vector3 center = transform.InverseTransformPoint(carCenter);
         float best = float.MaxValue;
         Vector3 closest = Vector3.zero, normal = Vector3.zero;
+        int closestSegment = 0;
         for (int i = 0; i < path.Length-1; i++)
         {
             Vector3 a = path[i], step = path[i+1]-a;
@@ -1082,9 +1090,21 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (sq >= best) continue;
             best = sq;
             closest = p;
+            closestSegment = i;
             normal = Vector3.Cross(Vector3.up,step).normalized;
         }
-        if (Vector3.Dot(center-closest,normal) < 0) normal = -normal;
+        // At an exposed end the car can be beyond the rail, not to either
+        // side of it. Use the cap's outward direction in that case.
+        Vector3 fromClosest = center-closest; fromClosest.y=0;
+        Vector3 first = FlatDirection(path[1]-path[0]);
+        Vector3 last = FlatDirection(path[path.Length-1]-path[path.Length-2]);
+        if (closestSegment == 0 && Vector3.Dot(q-path[0],first) <= .12f &&
+            Vector3.Dot(center-path[0],first) < 0)
+            normal = -first;
+        else if (closestSegment == path.Length-2 && Vector3.Dot(q-path[path.Length-1],last) >= -.12f &&
+            Vector3.Dot(center-path[path.Length-1],last) > 0)
+            normal = last;
+        else if (Vector3.Dot(fromClosest,normal) < 0) normal = -normal;
         return transform.TransformDirection(normal);
     }
 
@@ -1098,7 +1118,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         for (int i = 0; i < route.Count; i++)
         {
             Vector3 side = Side(i);
-            Vector3 p = route[i] + side*(sideSign*4.55f) + Vector3.up*.65f;
+            Vector3 p = route[i] + side*(sideSign*RailOffset(i)) + Vector3.up*.65f;
             path[i] = p;
             Vector3 l = p-side*.11f, r = p+side*.11f;
             Vector3 up = Vector3.up*.25f;
@@ -1113,8 +1133,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         for (int i = 0; i < route.Count - 1; i++)
         {
             Vector3 s0 = Side(i), s1 = Side(i + 1);
-            Vector3 p0 = route[i] + s0 * (sideSign * 4.55f) + Vector3.up * .65f;
-            Vector3 p1 = route[i+1] + s1 * (sideSign * 4.55f) + Vector3.up * .65f;
+            Vector3 p0 = route[i] + s0 * (sideSign * RailOffset(i)) + Vector3.up * .65f;
+            Vector3 p1 = route[i+1] + s1 * (sideSign * RailOffset(i+1)) + Vector3.up * .65f;
             Vector3 l0 = p0 - s0 * .11f, r0 = p0 + s0 * .11f;
             Vector3 l1 = p1 - s1 * .11f, r1 = p1 + s1 * .11f;
             Vector3 up = Vector3.up * .17f;
@@ -1122,6 +1142,19 @@ public sealed class PrototypeWorld : MonoBehaviour
             AddFace(visualVerts, visualTris, l0-up, r0-up, r1-up, l1-up, Vector3.down);
             AddFace(visualVerts, visualTris, l0-up, l1-up, l1+up, l0+up, -(s0+s1));
             AddFace(visualVerts, visualTris, r0-up, r0+up, r1+up, r1-up, s0+s1);
+        }
+        // Close both exposed ends with outward-facing caps. The collision
+        // strip stays vertical, avoiding a horizontal edge that catches cars.
+        foreach (int i in new[] {0,route.Count-1})
+        {
+            Vector3 side=Side(i), p=path[i];
+            Vector3 outward=i==0 ? -FlatDirection(path[1]-path[0]) :
+                FlatDirection(path[i]-path[i-1]);
+            Vector3 l=p-side*.11f,r=p+side*.11f;
+            Vector3 up=Vector3.up*.25f;
+            AddFace(wallVerts,wallTris,l-up,l+up,r+up,r-up,outward);
+            up=Vector3.up*.17f;
+            AddFace(visualVerts,visualTris,l-up,l+up,r+up,r-up,outward);
         }
         var visual = new Mesh { name = "Continuous guardrail", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         visual.SetVertices(visualVerts); visual.SetTriangles(visualTris, 0); visual.RecalculateNormals(); visual.RecalculateBounds();
