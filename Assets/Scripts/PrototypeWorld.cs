@@ -1084,10 +1084,15 @@ public sealed class PrototypeWorld : MonoBehaviour
     void MakeLighting()
     {
         RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = new Color(.25f,.30f,.40f); RenderSettings.fogDensity = .0018f;
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(.22f,.24f,.30f);
-        RenderSettings.reflectionIntensity = 0;
+        RenderSettings.fogColor = new Color(.30f,.32f,.43f); RenderSettings.fogDensity = .0025f;
+        // Soft hemispherical fill gives the stylized terrain and body panels
+        // distinct light-facing and shadow-facing surfaces without a sun.
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = new Color(.37f,.39f,.48f);
+        RenderSettings.ambientEquatorColor = new Color(.27f,.29f,.32f);
+        RenderSettings.ambientGroundColor = new Color(.12f,.13f,.15f);
+        RenderSettings.ambientIntensity = 1;
+        RenderSettings.reflectionIntensity = .18f;
         RenderSettings.sun = null;
         foreach (var light in FindObjectsByType<Light>(FindObjectsSortMode.None))
             if (light.type == LightType.Directional) light.enabled = false;

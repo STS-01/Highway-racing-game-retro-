@@ -51,7 +51,7 @@ public sealed class TougeWeather : MonoBehaviour
         var shader = Shader.Find("Skybox/Cubemap");
         if (!shader) return;
         const int size = 256;
-        skyMap = new Cubemap(size, TextureFormat.RGBA32, false);
+        skyMap = new Cubemap(size, TextureFormat.RGBA32, true);
         var random = new System.Random(8301);
         Vector3 moon = new Vector3(.28f,.33f,.90f).normalized;
         var pixels = new Color[size*size];
@@ -64,8 +64,8 @@ public sealed class TougeWeather : MonoBehaviour
                 float u = 2*(x+.5f)/size-1, v = 1-2*(y+.5f)/size;
                 Vector3 d = FaceDirection(face,u,v);
                 float height = Mathf.Clamp01(d.y);
-                Color horizon = new Color(.26f,.33f,.45f);
-                Color zenith = new Color(.045f,.065f,.15f);
+                Color horizon = new Color(.30f,.34f,.45f);
+                Color zenith = new Color(.085f,.09f,.19f);
                 Color c = Color.Lerp(horizon,zenith,Mathf.Pow(height,.55f));
                 if (d.y < 0) c = Color.Lerp(horizon,new Color(.025f,.035f,.055f),Mathf.Clamp01(-d.y*3));
                 float cloud = Mathf.PerlinNoise(d.x*7+d.y*2+31,d.z*7+d.y*3+17)*.7f
@@ -88,11 +88,13 @@ public sealed class TougeWeather : MonoBehaviour
             }
             skyMap.SetPixels(pixels,face);
         }
-        skyMap.Apply(false,true);
+        skyMap.Apply(true,true);
         sky = new Material(shader);
         sky.SetTexture("_Tex",skyMap);
         sky.SetColor("_Tint",new Color(.5f,.5f,.5f,1));
         RenderSettings.skybox = sky;
+        RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+        RenderSettings.customReflectionTexture = skyMap;
         if (Camera.main) Camera.main.clearFlags = CameraClearFlags.Skybox;
     }
 
@@ -105,10 +107,8 @@ public sealed class TougeWeather : MonoBehaviour
     void OnDestroy()
     {
         if (RenderSettings.skybox == sky) RenderSettings.skybox = null;
+        if (RenderSettings.customReflectionTexture == skyMap) RenderSettings.customReflectionTexture = null;
         if (sky) Destroy(sky);
         if (skyMap) Destroy(skyMap);
     }
 }
-
-
-

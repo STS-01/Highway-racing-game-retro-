@@ -8,7 +8,9 @@ public sealed class CarPresentation : MonoBehaviour
     public DriveController drive;
     public const float LengthScale = .92f;
     public const float VisualAxleHalf = 1.10f * LengthScale;
-    public const float TireRadius = .31f; // slightly smaller, same width
+    public const float TireRadius = .31f; // smaller tire, same width
+    public const float BodyDrop = .055f;
+    const float ArchCenter = TireRadius + BodyDrop, ArchRadius = .385f;
     Transform exterior, cabin, body;
     readonly Transform[] mounts = new Transform[4], wheels = new Transform[4], pods = new Transform[2];
     readonly Light[] lamps = new Light[2];
@@ -19,6 +21,9 @@ public sealed class CarPresentation : MonoBehaviour
     Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
     readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
     float lampAngle;
+    Transform contactShadow;
+    Mesh contactMesh;
+    Material contactMaterial;
     const float PopupAngle = -24f, BeamPitch = -1.0f, PopupHingeZ = 1.245f;
     static readonly Vector3 LampFaceCenter = new Vector3(0,-.155f,.4575f);
     bool lightsOn = true;
@@ -39,7 +44,7 @@ public sealed class CarPresentation : MonoBehaviour
             float mottled = (.5f+.5f*Mathf.Sin(2*Mathf.PI*(u*3+.22f*Mathf.Sin(v*2*Mathf.PI))))*
                 (.5f+.5f*Mathf.Cos(v*4*Mathf.PI));
             float k;
-            if (kind == 0) k = .82f + .10f*mottled + .08f*grain;
+            if (kind == 0) k = .87f + .055f*mottled + .075f*grain;
             else if (kind == 1)
             {
                 float tread = Mathf.Abs(Mathf.Repeat(u*16+Mathf.Abs(v-.5f)*5,1)-.5f);
@@ -189,26 +194,83 @@ public sealed class CarPresentation : MonoBehaviour
         go.transform.localScale = new Vector3(radius*2,width/2,radius*2);
         go.GetComponent<Renderer>().sharedMaterial = mat; Destroy(go.GetComponent<Collider>());
     }
-    void Arch(float x, float z)
+    // The hatchback shell is sampled around each axle so the wheel opening
+    // is part of the mesh, not a painted ring on top of a solid side wall.
+    static readonly Vector4[] BodySections = {
+        new Vector4(-1.78f,.73f,.29f,.73f), new Vector4(-1.57f,.81f,.26f,.79f),
+        new Vector4(-.90f,.83f,.25f,.80f), new Vector4(.72f,.83f,.25f,.79f),
+        new Vector4(1.50f,.79f,.27f,.75f), new Vector4(1.79f,.72f,.30f,.69f)
+    };
+    static Vector4 ShellAt(float z)
     {
-        var v = new List<Vector3>(); var t = new List<int>();
-        for (int j=0;j<=16;j++)
+        Vector4 section=BodySections[0];
+        for(int i=1;i<BodySections.Length;i++)
         {
-            float a = Mathf.PI*j/16;
-            for (int k=0;k<2;k++)
-            {
-                float r = TireRadius+(k==0 ? .020f : .065f);
-                // The body is shorter, but the tire opening stays circular.
-                v.Add(new Vector3(x,TireRadius+Mathf.Sin(a)*r,z+Mathf.Cos(a)*r/LengthScale));
-            }
-            if (j>0)
-            {
-                int n=(j-1)*2;
-                if (x>0) t.AddRange(new[] {n,n+1,n+2,n+1,n+3,n+2});
-                else t.AddRange(new[] {n,n+2,n+1,n+1,n+2,n+3});
-            }
+            Vector4 a=BodySections[i-1], b=BodySections[i];
+            section=Vector4.Lerp(a,b,Mathf.InverseLerp(a.x,b.x,z));
+            if(z<=b.x) break;
         }
-        MeshPart(exterior,"Fender lip",v.ToArray(),t.ToArray(),paint);
+        section.x=z;
+        float d=Mathf.Abs(Mathf.Abs(z)-1.10f)*LengthScale;
+        float flare=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.22f,.53f,d));
+        section.y+=.045f*flare;
+        return section;
+    }
+    void WheelCutShell()
+    {
+        var samples=new SortedSet<float>();
+        foreach(var section in BodySections) samples.Add(section.x);
+        for(int i=0;i<=128;i++) samples.Add(Mathf.Lerp(-1.78f,1.79f,i/128f));
+        foreach(float axle in new[]{-1.10f,1.10f})
+        {
+            samples.Add(axle-ArchRadius/LengthScale);
+            samples.Add(axle+ArchRadius/LengthScale);
+            samples.Add(axle-(ArchRadius+.024f)/LengthScale);
+            samples.Add(axle+(ArchRadius+.024f)/LengthScale);
+        }
+        var sections=new List<Vector4>();
+        foreach(float z in samples)
+        {
+            Vector4 section=ShellAt(z);
+            float d=Mathf.Abs(Mathf.Abs(z)-1.10f)*LengthScale;
+            float opening=d<=ArchRadius
+                ? ArchCenter+Mathf.Sqrt(Mathf.Max(0,ArchRadius*ArchRadius-d*d))
+                : Mathf.Lerp(ArchCenter,section.z,Mathf.InverseLerp(ArchRadius,ArchRadius+.024f,d));
+            section.z=Mathf.Min(section.w-.035f,Mathf.Max(section.z,opening));
+            sections.Add(section);
+        }
+        Hull(exterior,"Wheel-cut beveled body shell",sections.ToArray(),paint);
+    }
+    void Arch(float side,float z)
+    {
+        const int segments=24;
+        // Three cross-section points give the fender a painted rounded lip
+        // and a dark inner return facing the tire. All remain on the body.
+        for(int strip=0;strip<2;strip++)
+        {
+            var v=new List<Vector3>(); var t=new List<int>();
+            for(int j=0;j<=segments;j++)
+            {
+                float a=Mathf.PI*j/segments;
+                for(int k=0;k<2;k++)
+                {
+                    int band=strip+k;
+                    float r=band==0 ? ArchRadius-.008f : band==1 ? ArchRadius+.005f : ArchRadius+.032f;
+                    float along=z+Mathf.Cos(a)*r/LengthScale;
+                    Vector4 shell=ShellAt(along);
+                    float x=shell.y+(band==1 ? .009f : band==0 ? -.020f : -.006f);
+                    float y=Mathf.Min(shell.w-.012f,ArchCenter+Mathf.Sin(a)*r);
+                    v.Add(new Vector3(side*x,y,along));
+                }
+                if(j>0)
+                {
+                    int n=(j-1)*2;
+                    if(side>0) t.AddRange(new[]{n,n+2,n+1,n+1,n+2,n+3});
+                    else t.AddRange(new[]{n,n+1,n+2,n+1,n+3,n+2});
+                }
+            }
+            MeshPart(exterior,strip==0 ? "Inner wheel arch return" : "Rounded painted fender",v.ToArray(),t.ToArray(),strip==0 ? dark : paint);
+        }
     }
     public void Build(Transform bodyRoot)
     {
@@ -216,11 +278,12 @@ public sealed class CarPresentation : MonoBehaviour
         // Only front-to-back body dimensions change. Wheel diameters,
         // tire width and track width are unchanged.
         exterior.localScale = new Vector3(1,1,LengthScale);
-        paint=Mat(new Color(.88f,.85f,.75f),.72f); paint.SetFloat("_Metallic",.28f);
+        exterior.localPosition=Vector3.down*BodyDrop;
+        paint=Mat(new Color(.89f,.87f,.81f),.47f); paint.SetFloat("_Metallic",.13f);
         dark=Mat(new Color(.025f,.032f,.04f),.28f);
         rubber=Mat(new Color(.085f,.09f,.095f),.18f);
-        glass=Mat(new Color(.035f,.065f,.09f),.87f);
-        metal=Mat(new Color(.49f,.51f,.50f),.75f);
+        glass=Mat(new Color(.075f,.105f,.125f),.76f);
+        metal=Mat(new Color(.52f,.53f,.51f),.56f);
         red=Mat(new Color(.32f,.012f,.008f),.55f);
         brakeLens=Mat(new Color(.65f,.018f,.008f),.7f);
         brakeLens.EnableKeyword("_EMISSION");
@@ -228,11 +291,7 @@ public sealed class CarPresentation : MonoBehaviour
         lens.EnableKeyword("_EMISSION");
         TextureMaterial(paint,0); TextureMaterial(rubber,1); TextureMaterial(metal,2);
         TextureMaterial(brakeLens,3); TextureMaterial(lens,3);
-        Hull(exterior,"Beveled hatchback body",new[] {
-            new Vector4(-1.78f,.73f,.29f,.73f), new Vector4(-1.57f,.81f,.26f,.79f),
-            new Vector4(-.90f,.83f,.25f,.80f), new Vector4(.72f,.83f,.25f,.79f),
-            new Vector4(1.50f,.79f,.27f,.75f), new Vector4(1.79f,.72f,.30f,.69f)
-        },paint);
+        WheelCutShell();
         Hull(cabin,"Cabin and roof",new[] {
             new Vector4(-1.42f,.70f,.74f,.81f), new Vector4(-.83f,.62f,.75f,1.30f),
             new Vector4(.12f,.62f,.75f,1.33f), new Vector4(.79f,.70f,.74f,.83f)
@@ -247,8 +306,8 @@ public sealed class CarPresentation : MonoBehaviour
                 new Vector3(side*.71f,.85f,-.72f),new Vector3(side*.71f,.85f,.69f),Vector3.right*side,glass);
             Panel(cabin,"Quarter glass",new Vector3(side*.64f,1.23f,-.86f),new Vector3(side*.69f,.88f,-1.30f),
                 new Vector3(side*.72f,.85f,-.83f),new Vector3(side*.65f,1.16f,-.83f),Vector3.right*side,glass);
-            Box(exterior,"Lower sill",new Vector3(side*.81f,.37f,0),new Vector3(.055f,.10f,2.70f),dark);
-            Box(exterior,"Side molding",new Vector3(side*.828f,.56f,0),new Vector3(.025f,.065f,2.65f),dark);
+            Box(exterior,"Lower sill",new Vector3(side*.81f,.37f,0),new Vector3(.055f,.10f,1.30f),dark);
+            Box(exterior,"Side molding",new Vector3(side*.837f,.56f,0),new Vector3(.025f,.065f,1.30f),dark);
             Box(exterior,"Door handle",new Vector3(side*.79f,.77f,-.55f),new Vector3(.04f,.035f,.20f),metal);
             Box(exterior,"Mirror",new Vector3(side*.78f,.88f,.58f),new Vector3(.14f,.10f,.17f),dark);
             Box(exterior,"Tail lamp surround",new Vector3(side*.48f,.61f,-1.80f),new Vector3(.47f,.18f,.045f),dark);
@@ -256,7 +315,7 @@ public sealed class CarPresentation : MonoBehaviour
                 Box(exterior,"Rear light segment",new Vector3(side*(.33f+segment*.145f),.62f,-1.829f),
                     new Vector3(.125f,.115f,.025f),brakeLens);
             Box(exterior,"Rear reflector",new Vector3(side*.57f,.37f,-1.855f),new Vector3(.18f,.045f,.018f),red);
-            Arch(side*.837f,1.10f); Arch(side*.837f,-1.10f);
+            Arch(side,1.10f); Arch(side,-1.10f);
         }
         Box(exterior,"Rear light panel",new Vector3(0,.61f,-1.795f),new Vector3(.47f,.17f,.035f),dark);
         Box(exterior,"Rear plate",new Vector3(0,.48f,-1.858f),new Vector3(.34f,.10f,.018f),metal);
@@ -288,6 +347,45 @@ public sealed class CarPresentation : MonoBehaviour
             lamps[i].innerSpotAngle=36; lamps[i].intensity=110; lamps[i].shadows=LightShadows.Soft;
         }
         for (int i=0;i<2;i++) { smoke[i]=MakeSmoke(i==0 ? -.75f : .75f); trails[i]=MakeTrail(); }
+        BuildContactShadow();
+    }
+    void BuildContactShadow()
+    {
+        var shader=Resources.Load<Shader>("TougeContactShadow");
+        if(!shader || !shader.isSupported) return;
+        contactMaterial=new Material(shader);
+        contactShadow=Group("Soft ground contact shadow",transform);
+        contactMesh=new Mesh {name="Contact shadow quad"};
+        contactMesh.vertices=new[]{new Vector3(-1,0,-1),new Vector3(-1,0,1),new Vector3(1,0,1),new Vector3(1,0,-1)};
+        contactMesh.uv=new[]{Vector2.zero,Vector2.up,Vector2.one,Vector2.right};
+        contactMesh.triangles=new[]{0,1,2,0,2,3};
+        contactMesh.RecalculateBounds();
+        contactShadow.gameObject.AddComponent<MeshFilter>().sharedMesh=contactMesh;
+        var renderer=contactShadow.gameObject.AddComponent<MeshRenderer>();
+        renderer.sharedMaterial=contactMaterial;
+        renderer.shadowCastingMode=ShadowCastingMode.Off;
+        renderer.receiveShadows=false;
+        contactShadow.localScale=new Vector3(1.12f,1,2.06f);
+        contactShadow.gameObject.SetActive(false);
+    }
+    void UpdateContactShadow()
+    {
+        if(!contactShadow) return;
+        Vector3 origin=transform.position+Vector3.up;
+        int count=Physics.RaycastNonAlloc(origin,Vector3.down,groundHits,2.4f,~0,QueryTriggerInteraction.Ignore);
+        float nearest=float.MaxValue; RaycastHit best=default;
+        for(int i=0;i<count;i++)
+        {
+            var h=groundHits[i];
+            if(!h.collider || drive.OwnsCollider(h.collider) || h.normal.y<.55f || h.distance>=nearest) continue;
+            nearest=h.distance; best=h;
+        }
+        bool visible=nearest<1.85f;
+        contactShadow.gameObject.SetActive(visible);
+        if(!visible) return;
+        Vector3 forward=Vector3.ProjectOnPlane(transform.forward,best.normal).normalized;
+        contactShadow.SetPositionAndRotation(best.point+best.normal*.025f,Quaternion.LookRotation(forward,best.normal));
+        contactMaterial.SetFloat("_Opacity",.38f*(1-Mathf.InverseLerp(1.25f,1.85f,nearest)));
     }
     ParticleSystem MakeSmoke(float x)
     {
@@ -337,6 +435,7 @@ public sealed class CarPresentation : MonoBehaviour
             p.y = Mathf.Lerp(p.y,target,1-Mathf.Exp(-18*dt));
             mounts[i].localPosition = p;
         }
+        UpdateContactShadow();
     }
     void Update()
     {
@@ -496,5 +595,7 @@ public sealed class CarPresentation : MonoBehaviour
         }
         if (skidMaterial) { if (skidMaterial.mainTexture) Destroy(skidMaterial.mainTexture); Destroy(skidMaterial); }
         foreach(var tex in surfaceTextures) if(tex) Destroy(tex);
+        if(contactMesh) Destroy(contactMesh);
+        if(contactMaterial) Destroy(contactMaterial);
     }
 }

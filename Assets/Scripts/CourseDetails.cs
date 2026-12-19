@@ -3,9 +3,7 @@ using UnityEngine;
 
 public sealed class CourseDetails : MonoBehaviour
 {
-    GameObject guide;
-    Material post, sign, bright, line;
-    public bool GuideVisible => guide && guide.activeSelf;
+    Material post, sign, bright;
     void Block(string name, Vector3 pos, Quaternion rot, Vector3 size, Material mat)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube); go.name = name;
@@ -23,7 +21,6 @@ public sealed class CourseDetails : MonoBehaviour
         post = PrototypeWorld.Surface(new Color(.32f,.35f,.36f),.45f);
         sign = PrototypeWorld.Surface(new Color(.12f,.21f,.25f),.3f);
         bright = PrototypeWorld.Surface(new Color(.95f,.72f,.20f),.3f);
-        line = PrototypeWorld.Surface(new Color(.10f,.78f,.67f),.35f);
         for (int i = 0; i < route.Count - 1; i += 6)
         {
             Vector3 side = Side(route,i), p = route[i];
@@ -45,23 +42,6 @@ public sealed class CourseDetails : MonoBehaviour
             }
         }
         Gate(route,0,"START"); Gate(route,route.Count-1,"FINISH");
-        var verts = new List<Vector3>(); var tris = new List<int>();
-        for (int i = 0; i < route.Count; i++)
-        {
-            Vector3 side = Side(route,i);
-            int before = Mathf.Max(0,i-5), after = Mathf.Min(route.Count-1,i+5);
-            Vector3 incoming = (route[i]-route[before]).normalized;
-            Vector3 outgoing = (route[after]-route[i]).normalized;
-            float bend = Vector3.Cross(incoming,outgoing).y;
-            Vector3 p = route[i] + side * (1.75f + Mathf.Clamp(bend*5,-1,1)) + Vector3.up*.145f;
-            verts.Add(p-side*.065f); verts.Add(p+side*.065f);
-            if (i > 0) { int a = (i-1)*2; tris.AddRange(new[] {a,a+2,a+1,a+1,a+2,a+3}); }
-        }
-        var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-        mesh.SetVertices(verts); mesh.SetTriangles(tris,0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
-        guide = new GameObject("Racing line"); guide.transform.SetParent(transform,false);
-        guide.AddComponent<MeshFilter>().sharedMesh = mesh; guide.AddComponent<MeshRenderer>().sharedMaterial = line;
-        guide.SetActive(false);
     }
     void Gate(List<Vector3> route, int i, string label)
     {
@@ -75,9 +55,5 @@ public sealed class CourseDetails : MonoBehaviour
         text.transform.rotation = rot;
         var tm = text.AddComponent<TextMesh>(); tm.text = label; tm.anchor = TextAnchor.MiddleCenter;
         tm.alignment = TextAlignment.Center; tm.characterSize = .28f; tm.fontSize = 48; tm.color = Color.white;
-    }
-    void Update()
-    {
-        if (guide && Input.GetKeyDown(KeyCode.L)) guide.SetActive(!guide.activeSelf);
     }
 }

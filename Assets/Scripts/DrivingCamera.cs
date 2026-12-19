@@ -17,13 +17,12 @@ public sealed class DrivingCamera : MonoBehaviour
     Volume retroVolume;
     VolumeProfile retroProfile;
     UniversalAdditionalCameraData cameraData;
-    bool retroEnabled=true;
     SpeedStreaks streaks;
     int mode;
     float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
     float followYaw, yawVelocity, speedEffect, accelerationEffect, fovVelocity;
     float previousSpeed;
-    static readonly Vector3 BumperMount = new Vector3(0,.48f,1.94f*CarPresentation.LengthScale);
+    static readonly Vector3 BumperMount = new Vector3(0,.48f-CarPresentation.BodyDrop,1.94f*CarPresentation.LengthScale);
     Vector3 lastMouse, followPivot, followPosition;
     bool initialized;
 
@@ -44,16 +43,28 @@ public sealed class DrivingCamera : MonoBehaviour
         retroProfile=ScriptableObject.CreateInstance<VolumeProfile>();
         retroVolume.sharedProfile=retroProfile;
         var grade=retroProfile.Add<ColorAdjustments>(true);
-        grade.postExposure.Override(.18f);
-        grade.contrast.Override(-7f);
-        grade.saturation.Override(-14f);
-        grade.colorFilter.Override(new Color(1f,.976f,.94f));
+        grade.postExposure.Override(.28f);
+        grade.contrast.Override(-12f);
+        grade.saturation.Override(-18f);
+        grade.colorFilter.Override(new Color(1f,.986f,.96f));
+        // Film-like shoulder and raised black point, with gentle halation.
+        var tone=retroProfile.Add<Tonemapping>(true);
+        tone.mode.Override(TonemappingMode.Neutral);
+        var transfer=retroProfile.Add<LiftGammaGain>(true);
+        transfer.lift.Override(new Vector4(.99f,1f,1.01f,.022f));
+        transfer.gamma.Override(new Vector4(.99f,1f,1.01f,.025f));
+        transfer.gain.Override(new Vector4(1f,.99f,.98f,0));
+        var bloom=retroProfile.Add<Bloom>(true);
+        bloom.threshold.Override(1.10f);
+        bloom.intensity.Override(.15f);
+        bloom.scatter.Override(.65f);
+        bloom.tint.Override(new Color(1f,.91f,.79f));
         var grain=retroProfile.Add<FilmGrain>(true);
         grain.type.Override(FilmGrainLookup.Medium1);
-        grain.intensity.Override(.27f);
-        grain.response.Override(.72f);
+        grain.intensity.Override(.43f);
+        grain.response.Override(.62f);
         var vignette=retroProfile.Add<Vignette>(true);
-        vignette.intensity.Override(.13f);
+        vignette.intensity.Override(.16f);
         vignette.smoothness.Override(.48f);
         var fringe=retroProfile.Add<ChromaticAberration>(true);
         fringe.intensity.Override(.045f);
@@ -62,12 +73,6 @@ public sealed class DrivingCamera : MonoBehaviour
 
     void Update()
     {
-        if(Input.GetKeyDown(KeyCode.V))
-        {
-            retroEnabled=!retroEnabled;
-            if(retroVolume) retroVolume.enabled=retroEnabled;
-            if(cameraData) cameraData.renderPostProcessing=retroEnabled;
-        }
         if (Input.GetKeyDown(KeyCode.C))
         {
             mode = (mode + 1) % 2;
