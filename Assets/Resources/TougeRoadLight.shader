@@ -8,9 +8,10 @@ Shader "TOUGE/DistantStreetlight"
         {
             Tags { "LightMode"="SRPDefaultUnlit" }
             Blend One One
+            ZTest LEqual
             ZWrite Off
             Cull Off
-            Offset -1,-1
+            Offset -2,-2
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
@@ -32,9 +33,9 @@ Shader "TOUGE/DistantStreetlight"
             {
                 float distanceToCamera=length(i.positionWS-_WorldSpaceCameraPos);
                 float fog=exp(-pow(distanceToCamera*.0025,2.0));
-                // Subtle persistent pool nearby, increasing as the real
-                // spotlights fade out. No hard visibility boundary.
-                float intensity=lerp(.10,.24,smoothstep(105,180,distanceToCamera));
+                // Stable, visible pool at every distance. Real-time lights
+                // supplement it, but cannot switch off the road glow.
+                const float intensity=.46;
                 return half4(_Glow.rgb*i.strength*intensity*fog,0);
             }
             ENDHLSL

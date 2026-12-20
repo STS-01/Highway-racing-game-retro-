@@ -47,7 +47,7 @@ public static class RaceBannerArt
         return hit;
     }
 
-    public static Texture2D Build(string word,Color accent)
+    public static Texture2D Build(string word)
     {
         var glyphs=new List<Glyph>();
         float span=0;
@@ -120,8 +120,8 @@ public static class RaceBannerArt
             distance[i]=d;
         }
         int ink=5*Oversample*3, rim=7*Oversample*3;
-        Color32 fill=Color.Lerp(accent,Color.white,.32f);
-        Color32 dark=new Color32(13,13,18,255), outer=new Color32(248,244,232,255);
+        Color32 fill=new Color32(255,255,255,255);
+        Color32 dark=new Color32(0,0,0,255), outer=new Color32(255,255,255,255);
         Color32 shadow=new Color32(0,0,0,190), clear=new Color32(0,0,0,0);
         var pixels=new Color32[width*height];
         for(int y=0;y<height;y++)

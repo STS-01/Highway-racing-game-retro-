@@ -28,10 +28,10 @@ public sealed class DriveHud : MonoBehaviour
         radio.playOnAwake=false; radio.loop=true; radio.volume=.45f;
         radio.clip=Resources.Load<AudioClip>("radio_track");
         // Build once, before the countdown, so the lettering does not hitch.
-        for(int i=0;i<3;i++) raceBanners[i]=RaceBannerArt.Build((i+1).ToString(),new Color(1,.78f,.28f));
-        raceBanners[3]=RaceBannerArt.Build("START",new Color(.65f,1,.48f));
-        raceBanners[4]=RaceBannerArt.Build("FINISH",new Color(1,.86f,.45f));
-        raceBanners[5]=RaceBannerArt.Build("RETIRE",new Color(1,.30f,.23f));
+        for(int i=0;i<3;i++) raceBanners[i]=RaceBannerArt.Build((i+1).ToString());
+        raceBanners[3]=RaceBannerArt.Build("START");
+        raceBanners[4]=RaceBannerArt.Build("FINISH");
+        raceBanners[5]=RaceBannerArt.Build("RETIRE");
     }
     void ToggleRadio()
     {

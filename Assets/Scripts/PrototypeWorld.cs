@@ -29,8 +29,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     Material streetMetal, streetHousing, streetGlow;
     readonly List<Matrix4x4> streetBars = new List<Matrix4x4>(), streetCases = new List<Matrix4x4>(), streetFaces = new List<Matrix4x4>();
     readonly List<Vector3> streetPositions = new List<Vector3>(), streetDirections = new List<Vector3>();
-    const int StreetPoolSize=32;
-    const float StreetLiveRange=180f;
+    const int StreetPoolSize=24;
+    const float StreetLiveRange=135f;
     readonly Light[] streetPool = new Light[StreetPoolSize];
     readonly int[] nearestStreet = new int[StreetPoolSize];
     readonly float[] streetDistances = new float[StreetPoolSize];
@@ -782,7 +782,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             go.transform.SetParent(transform,false);
             var light = go.AddComponent<Light>(); light.type=LightType.Spot;
             light.color=new Color(1,.74f,.44f); light.range=26; light.spotAngle=110;
-            light.innerSpotAngle=68; light.intensity=65; light.shadows=LightShadows.None;
+            light.innerSpotAngle=68; light.intensity=34; light.shadows=LightShadows.None;
             light.enabled=false; streetPool[i]=light;
         }
     }
@@ -812,7 +812,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             Vector3 side=Side(i);
             for(int j=0;j<across;j++)
             {
-                Vector3 p=route[i]+side*Mathf.Lerp(-4,4,j/(float)(across-1))+Vector3.up*.087f;
+                Vector3 p=route[i]+side*Mathf.Lerp(-4,4,j/(float)(across-1))+Vector3.up*.118f;
                 float brightness=0;
                 for(int k=first;k<streetRouteIndices.Count;k++)
                 {
@@ -860,10 +860,10 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (index<0) continue;
             light.transform.position=streetPositions[index];
             light.transform.rotation=Quaternion.LookRotation(streetDirections[index],Vector3.forward);
-            // Fade the real light before it leaves the pool. The permanent
-            // road illumination remains visible in the distance.
-            light.intensity=65*(1-Mathf.SmoothStep(0,1,
-                Mathf.InverseLerp(115,StreetLiveRange,Mathf.Sqrt(streetDistances[i]))));
+            // Real lights are local fill only. The permanent footprints
+            // stay equally bright when a spotlight leaves the selection.
+            light.intensity=34*(1-Mathf.SmoothStep(0,1,
+                Mathf.InverseLerp(45,StreetLiveRange,Mathf.Sqrt(streetDistances[i]))));
         }
     }
 
@@ -1201,7 +1201,37 @@ public sealed class PrototypeWorld : MonoBehaviour
         var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         mesh.SetVertices(vertices); mesh.SetUVs(0, uv); mesh.SetTriangles(tris, 0);
         mesh.RecalculateNormals(); mesh.RecalculateBounds();
-        MeshObject(name, mesh, mat, collision);
+        if(name=="Asphalt" && collision)
+        {
+            // Preserve a single continuous driving collider, but render
+            // bounded sections so URP's per-object lights select nearby
+            // lamps instead of treating the whole 5 km as one object.
+            var physical=MeshObject(name,mesh,mat,true);
+            physical.GetComponent<MeshRenderer>().enabled=false;
+            const int sectionSamples=18;
+            for(int first=0;first<route.Count-1;first+=sectionSamples)
+            {
+                int last=Mathf.Min(first+sectionSamples,route.Count-1);
+                int count=(last-first+1)*2;
+                var segment=new Mesh{name="Asphalt visual section"};
+                segment.SetVertices(vertices.GetRange(first*2,count));
+                segment.SetUVs(0,uv.GetRange(first*2,count));
+                var indices=new List<int>((last-first)*6);
+                for(int j=0;j<last-first;j++)
+                {
+                    int v=j*2; indices.AddRange(new[]{v,v+2,v+1,v+1,v+2,v+3});
+                }
+                segment.SetTriangles(indices,0);
+                // Share the original ribbon's normals across chunk seams.
+                var normals=mesh.normals;
+                var sectionNormals=new Vector3[count];
+                System.Array.Copy(normals,first*2,sectionNormals,0,count);
+                segment.normals=sectionNormals;
+                segment.RecalculateTangents(); segment.RecalculateBounds();
+                MeshObject("Asphalt visual",segment,mat,false);
+            }
+        }
+        else MeshObject(name, mesh, mat, collision);
     }
 
     Material MakeAsphalt()

@@ -20,7 +20,7 @@ public sealed class DrivingCamera : MonoBehaviour
     MotionBlur speedBlur;
     const string RetroFilterPref = "TOUGE.RetroFilter";
     bool retroFilterEnabled = true;
-    float blurIntensity, radialBlur, cameraCutCooldown;
+    float blurIntensity, radialBlur, cameraCutCooldown, shakeStrength, shakeClock;
     public float SpeedZoomBlur => radialBlur;
     int mode;
     float orbitYaw, orbitPitch, orbitYawVelocity, orbitPitchVelocity, idleTime;
@@ -108,7 +108,7 @@ public sealed class DrivingCamera : MonoBehaviour
             orbitYaw = orbitPitch = orbitYawVelocity = orbitPitchVelocity = 0;
             idleTime = 0;
             initialized = false;
-            cameraCutCooldown=.22f; blurIntensity=radialBlur=0;
+            cameraCutCooldown=.22f; blurIntensity=radialBlur=shakeStrength=0;
             if(speedBlur) speedBlur.intensity.Override(0);
             if (visual) visual.SetView(mode);
         }
@@ -241,6 +241,20 @@ public sealed class DrivingCamera : MonoBehaviour
             speedBlur.intensity.Override(blurIntensity<.005f ? 0 : blurIntensity);
             speedBlur.clamp.Override(mode==1 ? .045f : mode==2 ? .05f : .065f);
         }
+
+        // Coherent, low-amplitude vibration after the regular camera pose.
+        // Never feed it into the chase spring or move through a collider.
+        bool suppressShake=cameraCutCooldown>0 || Input.GetMouseButton(1) ||
+            (drive && (drive.ReverseGear || drive.RaceCountdownLocked));
+        float shakeGoal=suppressShake ? 0 : Mathf.Clamp01(.78f*atSpeed+.35f*pulling);
+        shakeStrength=Mathf.Lerp(shakeStrength,shakeGoal,1-Mathf.Exp(-6*dt));
+        if(cameraCutCooldown>0) shakeStrength=0;
+        shakeClock+=dt*Mathf.Lerp(4,9,atSpeed);
+        float amplitude=shakeStrength*(mode==0 ? .28f : .16f);
+        float shakePitch=(Mathf.PerlinNoise(shakeClock,11.3f)*2-1)*amplitude;
+        float shakeYaw=(Mathf.PerlinNoise(shakeClock*.86f,34.7f)*2-1)*amplitude*.60f;
+        float shakeRoll=(Mathf.PerlinNoise(shakeClock*1.14f,67.4f)*2-1)*amplitude*.40f;
+        transform.rotation=transform.rotation*Quaternion.Euler(shakePitch,shakeYaw,shakeRoll);
     }
 
     void OnDestroy()
