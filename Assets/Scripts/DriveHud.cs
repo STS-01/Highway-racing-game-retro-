@@ -5,7 +5,7 @@ public sealed class DriveHud : MonoBehaviour
     public DriveController drive;
     public PrototypeWorld world;
     public Vector3 finish;
-    float remaining = 900, nextCueUpdate, cueShownAt, cueUntil;
+    float remaining = 360, nextCueUpdate, cueShownAt, cueUntil;
     bool running, radioOn, cueAvailable, firstWarning, reminderWarning;
     int warnedTurn=-1;
     string result;

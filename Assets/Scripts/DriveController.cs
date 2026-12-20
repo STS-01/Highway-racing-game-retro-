@@ -330,10 +330,6 @@ public sealed class DriveController : MonoBehaviour
             float pathSteer = opposite
                 ? Mathf.Lerp(steering,steer,.5f)
                 : transferring && lockedSteer ? Mathf.Lerp(steering,steer,.7f) : steering;
-            // Slightly reduce the sustained drift's path sensitivity. Keep
-            // countersteer recovery and deliberate Space transfers responsive.
-            if (arcadeSlideLatched && !opposite && !(transferring && lockedSteer))
-                pathSteer *= Mathf.Lerp(1f,.88f,arcadeDrift*(1-arcadeGripRecovery));
             float turnGoal = pathSteer*maxTurn;
             arcadeTravelRate = Mathf.Lerp(arcadeTravelRate,turnGoal,1-Mathf.Exp(-14*dt));
             float travelYaw = oldTravel+arcadeTravelRate*dt*Mathf.Rad2Deg;
