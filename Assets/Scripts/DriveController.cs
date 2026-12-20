@@ -158,9 +158,9 @@ public sealed class DriveController : MonoBehaviour
             // let tiny forward velocities repeatedly reset the hold timer.
             reverseTime += dt;
             velocity = Vector3.zero;
-            if (reverseTime >= .65f) reverseSelected = true;
+            if (reverseTime >= .20f) reverseSelected = true;
         }
-        else if (throttle > .01f && brake < .01f && Speed < .08f)
+        else if (throttle > .01f && brake < .01f && Speed <= StopSpeed)
         {
             reverseSelected = false;
             reverseTime = 0;
