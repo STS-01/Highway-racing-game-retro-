@@ -27,6 +27,9 @@ public sealed class DrivingCamera : MonoBehaviour
     float followYaw, yawVelocity, speedEffect, accelerationEffect, fovVelocity;
     float previousSpeed;
     static readonly Vector3 BumperMount = new Vector3(0,.60f-CarPresentation.BodyDrop,1.94f*CarPresentation.LengthScale);
+    // Above and ahead of the windshield; the hood fills the bottom of the picture.
+    static readonly Vector3 HoodMount = new Vector3(0,1.13f,.59f);
+    const float HoodPitch=1.5f;
     Vector3 lastMouse, followPivot, followPosition;
     bool initialized;
 
@@ -101,7 +104,7 @@ public sealed class DrivingCamera : MonoBehaviour
         }
         if (Input.GetKeyDown(KeyCode.C))
         {
-            mode = (mode + 1) % 2;
+            mode = (mode + 1) % 3;
             orbitYaw = orbitPitch = orbitYawVelocity = orbitPitchVelocity = 0;
             idleTime = 0;
             initialized = false;
@@ -203,15 +206,20 @@ public sealed class DrivingCamera : MonoBehaviour
         }
         else
         {
-            // A rigid local mount on the rendered chassis: exact position
-            // and orientation, including body lean, pitch and drift yaw.
-            Transform bumperFrame = drive && drive.bodyVisual ? drive.bodyVisual : target;
-            transform.SetPositionAndRotation(bumperFrame.TransformPoint(BumperMount),bumperFrame.rotation);
+            // Both close views are mounted to the rendered chassis, so
+            // the hood and pop-up lights stay fixed in the camera frame.
+            Transform carFrame = drive && drive.bodyVisual ? drive.bodyVisual : target;
+            bool hood = mode==2;
+            Vector3 mount=hood ? HoodMount : BumperMount;
+            Quaternion rotation=carFrame.rotation*(hood ? Quaternion.Euler(HoodPitch,0,0) : Quaternion.identity);
+            transform.SetPositionAndRotation(carFrame.TransformPoint(mount),rotation);
             followPivot=target.position+Vector3.up*.95f;
         }
 
-        float baseFov = mode == 1 ? 72 : 70;
-        float desiredFov = mode == 1 ? baseFov : baseFov + speedEffect*10 + accelerationEffect*2.5f;
+        float baseFov = mode==1 ? 72 : mode==2 ? 68 : 70;
+        float desiredFov = mode==1 ? baseFov : mode==2
+            ? baseFov+speedEffect*5+accelerationEffect*1.5f
+            : baseFov+speedEffect*10+accelerationEffect*2.5f;
         view.fieldOfView = Mathf.SmoothDamp(view.fieldOfView,desiredFov,ref fovVelocity,.28f,30,dt);
         // True motion-vector blur plus a subtle peripheral zoom blur.
         // The latter reacts directly to acceleration even when the chase
@@ -219,8 +227,8 @@ public sealed class DrivingCamera : MonoBehaviour
         cameraCutCooldown=Mathf.Max(0,cameraCutCooldown-dt);
         float atSpeed=Mathf.SmoothStep(0,1,Mathf.InverseLerp(7,30,speed));
         float pulling=accelerationEffect*Mathf.SmoothStep(0,1,Mathf.InverseLerp(2,10,speed));
-        float blurGoal=Mathf.Clamp01(.86f*atSpeed+.40f*pulling)*(mode==1 ? .52f : .82f);
-        float radialGoal=Mathf.Min(.092f,.058f*atSpeed+.048f*pulling)*(mode==1 ? .78f : 1);
+        float blurGoal=Mathf.Clamp01(.86f*atSpeed+.40f*pulling)*(mode==1 ? .52f : mode==2 ? .60f : .82f);
+        float radialGoal=Mathf.Min(.092f,.058f*atSpeed+.048f*pulling)*(mode==1 ? .78f : mode==2 ? .85f : 1);
         if(Input.GetMouseButton(1) || (drive && drive.ReverseGear)) blurGoal=radialGoal=0;
         if(cameraCutCooldown>0) blurIntensity=radialBlur=0;
         else
@@ -231,7 +239,7 @@ public sealed class DrivingCamera : MonoBehaviour
         if(speedBlur)
         {
             speedBlur.intensity.Override(blurIntensity<.005f ? 0 : blurIntensity);
-            speedBlur.clamp.Override(mode==1 ? .045f : .065f);
+            speedBlur.clamp.Override(mode==1 ? .045f : mode==2 ? .05f : .065f);
         }
     }
 
