@@ -22,9 +22,9 @@ public sealed class CarPresentation : MonoBehaviour
     readonly Trail[] trails = new Trail[2];
     readonly TrailRenderer[] driftLightTrails = new TrailRenderer[2];
     Material driftLightMaterial;
-    bool bumperView, highSpeedLightTrails;
-    float visualFrontSteer;
-    const float LightTrailEnterSpeed = 90f/3.6f, LightTrailExitSpeed = 85f/3.6f;
+    bool bumperView;
+    float visualFrontSteer, lightTrailStrength;
+    const float LightTrailStartSpeed = 70f/3.6f, LightTrailFullSpeed = 110f/3.6f;
     readonly RaycastHit[] groundHits = new RaycastHit[12];
     Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
     readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
@@ -569,6 +569,7 @@ public sealed class CarPresentation : MonoBehaviour
         var shader=Resources.Load<Shader>("TougeDriftLightTrail");
         if(!shader || !shader.isSupported) return;
         driftLightMaterial=new Material(shader);
+        driftLightMaterial.SetFloat("_Intensity",0);
         for(int i=0;i<2;i++)
         {
             var anchor=Group("Rear lamp light stream",exterior);
@@ -596,16 +597,27 @@ public sealed class CarPresentation : MonoBehaviour
     }
     void UpdateDriftLightTrails()
     {
-        // Hysteresis prevents the streams flickering near the speed threshold.
+        if(!driftLightMaterial) return;
         bool forward=drive && !drive.ReverseGear && Vector3.Dot(drive.WorldVelocity,transform.forward)>0;
-        highSpeedLightTrails=forward && drive.Speed >=
-            (highSpeedLightTrails ? LightTrailExitSpeed : LightTrailEnterSpeed);
-        bool emit=forward && !bumperView && (drive.IsDrifting || highSpeedLightTrails);
+        bool visible=forward && !bumperView;
+        bool drift=visible && drive.IsDrifting;
+        // Smoothly grow the glow rather than switching on at one speed.
+        // The existing additive shader scales the entire ribbon, including
+        // already emitted points, so both fading in and out are continuous.
+        float speedGlow=visible ? Mathf.SmoothStep(0,1,
+            Mathf.InverseLerp(LightTrailStartSpeed,LightTrailFullSpeed,drive.Speed)) : 0;
+        float target=drift ? 1 : speedGlow;
+        lightTrailStrength=Mathf.Lerp(lightTrailStrength,target,
+            1-Mathf.Exp(-(drift ? 12f : 5f)*Time.deltaTime));
+        if(!visible) lightTrailStrength=0;
+        driftLightMaterial.SetFloat("_Intensity",2.5f*lightTrailStrength);
+        bool emit=visible && lightTrailStrength>.008f;
         foreach(var trail in driftLightTrails)
         {
             if(!trail) continue;
             if(emit && !trail.emitting) trail.Clear();
             trail.emitting=emit;
+            trail.widthMultiplier=Mathf.Lerp(.055f,.115f,lightTrailStrength);
         }
     }
     void BuildContactShadow()
