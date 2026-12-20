@@ -6,6 +6,7 @@ public sealed class DriveController : MonoBehaviour
     public float maxSpeed = 120f / 3.6f;
     public float brakeStrength = 6.05f;
     const float StopSpeed = .75f; // m/s, settles the last few km/h without sideways creep
+    const float HandbrakeDeceleration = 1.55f; // m/s² minimum net slowdown at full rear lock
     public bool BrakeLightsOn => (pedal > .05f && !reverseSelected) || reverseBraking || handbrake > .10f;
     public bool ReverseGear => reverseSelected;
     public float Handbrake => handbrake;
@@ -193,6 +194,8 @@ public sealed class DriveController : MonoBehaviour
                 else speed = 0;
             }
             speed = Mathf.MoveTowards(speed,0,handbrake*1.5f*dt);
+            if (handbrakePressed)
+                speed = Mathf.Min(speed,Mathf.Max(0,previous-HandbrakeDeceleration*handbrake*dt));
             float desiredYaw = -steering*Mathf.Min(speed/4f,1.4f);
             yawRate = speed > .01f ? Mathf.Lerp(yawRate,desiredYaw,1-Mathf.Exp(-14*dt)) : 0;
             transform.Rotate(0,yawRate*dt*Mathf.Rad2Deg,0,Space.World);
@@ -317,8 +320,12 @@ public sealed class DriveController : MonoBehaviour
         else { reverseTime = 0; signedSpeed = Mathf.MoveTowards(signedSpeed,0,(.9f+.45f*arcadeDrift)*dt); }
         if ((brake < .01f && throttle > .01f) || Mathf.Abs(signedSpeed) >= StopSpeed)
             signedSpeed += grade*dt;
-        // Rear lock is a rotation tool, not a second service brake.
+        // Rear lock still rotates the car, but throttle and downhill grade
+        // cannot balance its resistance at a fixed speed. Limit net speed
+        // only while Space is held; normal powered slides resume on release.
         signedSpeed = Mathf.MoveTowards(signedSpeed,0,handbrake*1.05f*dt);
+        if (handbrakePressed && !reversing)
+            signedSpeed = Mathf.Min(signedSpeed,Mathf.Max(0,speed-HandbrakeDeceleration*handbrake*dt));
         // A coasting slide scrubs a little extra speed, even downhill.
         // Do not cap powered drift acceleration or alter service braking.
         if (arcadeSlideLatched && noPedals && !reversing)
