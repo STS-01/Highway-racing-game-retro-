@@ -19,13 +19,19 @@ public sealed class DriveHud : MonoBehaviour
     int routeHint=-1;
     PrototypeWorld.TurnCue cue;
     readonly Texture2D[] turnIcons=new Texture2D[6];
-    GUIStyle label, heading, panel, hint, raceBanner;
+    GUIStyle label, heading, panel, hint;
+    readonly Texture2D[] raceBanners=new Texture2D[6];
     void Start()
     {
         gridPosition=transform.position; gridRotation=transform.rotation;
         radio=gameObject.AddComponent<AudioSource>();
         radio.playOnAwake=false; radio.loop=true; radio.volume=.45f;
         radio.clip=Resources.Load<AudioClip>("radio_track");
+        // Build once, before the countdown, so the lettering does not hitch.
+        for(int i=0;i<3;i++) raceBanners[i]=RaceBannerArt.Build((i+1).ToString(),new Color(1,.78f,.28f));
+        raceBanners[3]=RaceBannerArt.Build("START",new Color(.65f,1,.48f));
+        raceBanners[4]=RaceBannerArt.Build("FINISH",new Color(1,.86f,.45f));
+        raceBanners[5]=RaceBannerArt.Build("RETIRE",new Color(1,.30f,.23f));
     }
     void ToggleRadio()
     {
@@ -129,25 +135,21 @@ public sealed class DriveHud : MonoBehaviour
 
     void DrawRaceBanner(float width,float height)
     {
-        string message=null; Color color=Color.white;
+        int index=-1;
         if(phase==RacePhase.Countdown)
-        {
-            message=Mathf.Clamp(Mathf.CeilToInt(countdownEndsAt-Time.time),1,3).ToString();
-            color=new Color(1,.78f,.28f);
-        }
+            index=Mathf.Clamp(Mathf.CeilToInt(countdownEndsAt-Time.time),1,3)-1;
         else if(Time.time<bannerUntil)
         {
-            if(phase==RacePhase.Running) { message="START"; color=new Color(.65f,1,.48f); }
-            else if(phase==RacePhase.Finished) { message="FINISH"; color=new Color(1,.86f,.45f); }
-            else if(phase==RacePhase.Retired) { message="RETIRE"; color=new Color(1,.30f,.23f); }
+            if(phase==RacePhase.Running) index=3;
+            else if(phase==RacePhase.Finished) index=4;
+            else if(phase==RacePhase.Retired) index=5;
         }
-        if(message==null) return;
-        raceBanner.fontSize=phase==RacePhase.Countdown ? 150 : 114;
-        Rect rect=new Rect(0,height*.39f,width,height*.23f);
-        raceBanner.normal.textColor=new Color(0,0,0,.88f);
-        GUI.Label(new Rect(rect.x+4,rect.y+5,rect.width,rect.height),message,raceBanner);
-        raceBanner.normal.textColor=color;
-        GUI.Label(rect,message,raceBanner);
+        if(index<0 || !raceBanners[index]) return;
+        Texture2D art=raceBanners[index];
+        float h=height*(index<3 ? .27f : .225f);
+        float w=h*art.width/art.height;
+        if(w>width*.88f) { w=width*.88f; h=w*art.height/art.width; }
+        GUI.DrawTexture(new Rect((width-w)*.5f,(height-h)*.5f,w,h),art,ScaleMode.ScaleToFit,true);
     }
 
     static float SegmentDistance(Vector2 p,Vector2 a,Vector2 b)
@@ -195,7 +197,6 @@ public sealed class DriveHud : MonoBehaviour
             heading.normal.textColor=new Color(1,.83f,.50f);
             panel=new GUIStyle(GUI.skin.box);
             hint=new GUIStyle(label){fontSize=14};
-            raceBanner=new GUIStyle(heading){fontSize=114,fontStyle=FontStyle.BoldAndItalic,alignment=TextAnchor.MiddleCenter,wordWrap=false};
         }
         Matrix4x4 old=GUI.matrix;
         float scale=Mathf.Max(.01f,Mathf.Min(Screen.width/1280f,Screen.height/720f));
@@ -242,5 +243,6 @@ public sealed class DriveHud : MonoBehaviour
     void OnDestroy()
     {
         foreach(var tex in turnIcons) if(tex) Destroy(tex);
+        foreach(var tex in raceBanners) if(tex) Destroy(tex);
     }
 }
