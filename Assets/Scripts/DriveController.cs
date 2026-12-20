@@ -24,6 +24,7 @@ public sealed class DriveController : MonoBehaviour
         Mathf.DeltaAngle(transform.eulerAngles.y, Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg);
     public float Slip => DriftAngle;
     public bool IsDrifting { get; private set; }
+    public bool RaceCountdownLocked { get; private set; }
     public bool OwnsCollider(Collider collider) => collider &&
         (collider.transform == transform || collider.transform.IsChildOf(transform));
     const float DriftEnter = 12f, DriftExit = 8f;
@@ -74,6 +75,35 @@ public sealed class DriveController : MonoBehaviour
     }
     void Start() { presentation = GetComponent<CarPresentation>(); }
 
+    // Restart from the original grid, including when the player has been
+    // free-roaming. Clear momentum and keep input locked until START.
+    public void PrepareRaceStart(Vector3 position, Quaternion rotation)
+    {
+        RaceCountdownLocked=true;
+        controller.enabled=false;
+        transform.SetPositionAndRotation(position,rotation);
+        controller.enabled=true;
+        Physics.SyncTransforms();
+        velocity=Vector3.zero;
+        yawRate=steering=handbrake=pedal=vertical=reverseTime=rearWheelSpin=0;
+        reverseSelected=reverseBraking=arcadeSlideLatched=handbrakeWasPressed=false;
+        arcadeDrift=arcadeDirection=arcadeEntryWindow=arcadeTravelRate=arcadeGripRecovery=handbrakeSlide=0;
+        gear=1; rpm=900; shiftTime=0;
+        IsDrifting=false;
+        wallNormal=Vector3.zero; hitGuardrail=false;
+        lateralAcceleration=longitudinalAcceleration=heave=terrainRideOffset=railVisualContactTime=0;
+        slopeRotation=Quaternion.identity; groundNormal=Vector3.up;
+        bodySpring=springVelocity=Vector3.zero;
+        visualHeadingInitialized=false; visualYawVelocity=0;
+        if(bodyVisual) { bodyVisual.localPosition=Vector3.zero; bodyVisual.localRotation=Quaternion.identity; }
+    }
+
+    public void ReleaseRaceStart()
+    {
+        RaceCountdownLocked=false;
+        handbrakeWasPressed=Input.GetKey(KeyCode.Space);
+    }
+
     void UpdateDriftState()
     {
         // Reverse driving and near-zero speeds do not count as drifting.
@@ -85,6 +115,14 @@ public sealed class DriveController : MonoBehaviour
     void Update()
     {
         railVisualContactTime = Mathf.Max(0,railVisualContactTime-Time.deltaTime);
+        if(RaceCountdownLocked)
+        {
+            // Let the capsule settle vertically, but do not accept driving
+            // inputs or allow a rolling start on the uphill grid.
+            float settle=Mathf.Min(Time.deltaTime,.05f);
+            if(settle>0) MoveVehicle(settle,true);
+            return;
+        }
         float throttle = Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f;
         float brake = Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f;
         float steer = (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1 : 0)

@@ -963,6 +963,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         StagePavement(start,"Store parking",-4,36,-64,-38,z=>StartElevation(z)+.08f,asphalt,true);
         StagePavement(finish,"Finish approach",-4,4,0,10,z=>FinishElevation(z)+.08f,asphalt,true);
         StagePavement(finish,"Finish parking surface",-19,19,10,44,z=>FinishElevation(z)+.08f,asphalt,true);
+        // Thin non-colliding stripes at the actual gate planes.
+        StagePavement(start,"Start line",-4,4,-.38f,0,z=>StartElevation(z)+.115f,white,false);
+        StagePavement(finish,"Finish line",-4,4,0,.38f,z=>FinishElevation(z)+.115f,white,false);
         foreach (float side in new[] {-1f,1f})
             StagePavement(start,"Approach edge",side<0 ? -3.84f : 3.72f,side<0 ? -3.72f : 3.84f,
                 -38,0,z=>StartElevation(z)+.107f,white,false);
@@ -1289,7 +1292,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 75; camGo.AddComponent<AudioListener>();
         var follow = camGo.AddComponent<DrivingCamera>(); follow.target = car.transform; follow.drive = drive; follow.visual = visual;
         drive.followCamera = cam;
-        var hud = car.AddComponent<DriveHud>(); hud.drive = drive; hud.world = this; hud.finish = route[route.Count - 1];
+        var hud = car.AddComponent<DriveHud>(); hud.drive = drive; hud.world = this;
+        hud.finish = route[route.Count - 1]; hud.finishForward=finishForward;
     }
     void MakeLighting()
     {

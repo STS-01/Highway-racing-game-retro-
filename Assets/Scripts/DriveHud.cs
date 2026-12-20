@@ -1,21 +1,28 @@
 using UnityEngine;
 
+[DefaultExecutionOrder(-20)]
 public sealed class DriveHud : MonoBehaviour
 {
     public DriveController drive;
     public PrototypeWorld world;
-    public Vector3 finish;
-    float remaining = 360, nextCueUpdate, cueShownAt, cueUntil;
-    bool running, radioOn, cueAvailable, firstWarning, reminderWarning;
+    public Vector3 finish, finishForward;
+    const float RaceSeconds=360f, CountdownSeconds=3f;
+    enum RacePhase { Ready, Countdown, Running, Finished, Retired }
+    RacePhase phase;
+    float remaining=RaceSeconds, countdownEndsAt, raceStartAt, bannerUntil;
+    Vector3 gridPosition, previousRacePosition;
+    Quaternion gridRotation;
+    bool radioOn, cueAvailable, firstWarning, reminderWarning;
+    float nextCueUpdate, cueShownAt, cueUntil;
     int warnedTurn=-1;
-    string result;
     AudioSource radio;
     int routeHint=-1;
     PrototypeWorld.TurnCue cue;
     readonly Texture2D[] turnIcons=new Texture2D[6];
-    GUIStyle label, heading, panel, hint;
+    GUIStyle label, heading, panel, hint, raceBanner;
     void Start()
     {
+        gridPosition=transform.position; gridRotation=transform.rotation;
         radio=gameObject.AddComponent<AudioSource>();
         radio.playOnAwake=false; radio.loop=true; radio.volume=.45f;
         radio.clip=Resources.Load<AudioClip>("radio_track");
@@ -26,9 +33,32 @@ public sealed class DriveHud : MonoBehaviour
         radioOn=!radioOn;
         if(radioOn) radio.Play(); else radio.Stop();
     }
+    void BeginRace()
+    {
+        if(!drive) return;
+        drive.PrepareRaceStart(gridPosition,gridRotation);
+        phase=RacePhase.Countdown;
+        remaining=RaceSeconds;
+        countdownEndsAt=Time.time+CountdownSeconds;
+        bannerUntil=0;
+        previousRacePosition=transform.position;
+        routeHint=-1; warnedTurn=-1; cueUntil=0;
+        firstWarning=reminderWarning=cueAvailable=false;
+    }
+
     void Update()
     {
         if(Input.GetKeyDown(KeyCode.R)) ToggleRadio();
+        if(phase==RacePhase.Countdown && Time.time>=countdownEndsAt)
+        {
+            phase=RacePhase.Running;
+            raceStartAt=Time.time;
+            bannerUntil=Time.time+1.15f;
+            previousRacePosition=transform.position;
+            drive.ReleaseRaceStart();
+        }
+        if(phase==RacePhase.Running)
+            remaining=Mathf.Max(0,RaceSeconds-(Time.time-raceStartAt));
         if(Time.time>=nextCueUpdate)
         {
             nextCueUpdate=Time.time+.10f;
@@ -60,10 +90,64 @@ public sealed class DriveHud : MonoBehaviour
                 }
             }
         }
-        if(!running) return;
-        remaining=Mathf.Max(0,remaining-Time.deltaTime);
-        if(Vector3.Distance(transform.position,finish)<7) { result="FINISH / RUN COMPLETE"; running=false; }
-        else if(remaining<=0) { result="TIME LIMIT"; running=false; }
+    }
+
+    // Test the swept car center against the gate plane, not a proximity
+    // sphere. A nearby car, a reverse crossing, or a car outside the road
+    // width cannot accidentally trigger FINISH.
+    bool CrossedFinish(Vector3 from, Vector3 to, out float fraction)
+    {
+        fraction=0;
+        Vector3 forward=finishForward; forward.y=0;
+        if(forward.sqrMagnitude<.001f) return false;
+        forward.Normalize();
+        float a=Vector3.Dot(from-finish,forward), b=Vector3.Dot(to-finish,forward);
+        if(a>=0 || b<0 || b-a<.00001f) return false;
+        fraction=-a/(b-a);
+        Vector3 at=Vector3.Lerp(from,to,fraction)-finish;
+        Vector3 side=Vector3.Cross(Vector3.up,forward);
+        return Mathf.Abs(Vector3.Dot(at,side))<=4.5f && Mathf.Abs(at.y)<=2f;
+    }
+
+    void LateUpdate()
+    {
+        if(phase!=RacePhase.Running) return;
+        Vector3 now=transform.position;
+        bool crossed=CrossedFinish(previousRacePosition,now,out float fraction);
+        previousRacePosition=now;
+        float crossingTime=Time.time-Time.deltaTime*(1-fraction);
+        if(crossed && crossingTime<=raceStartAt+RaceSeconds)
+        {
+            remaining=Mathf.Clamp(RaceSeconds-(crossingTime-raceStartAt),0,RaceSeconds);
+            phase=RacePhase.Finished; bannerUntil=Time.time+4f;
+        }
+        else if(remaining<=0)
+        {
+            remaining=0; phase=RacePhase.Retired; bannerUntil=Time.time+4f;
+        }
+    }
+
+    void DrawRaceBanner(float width,float height)
+    {
+        string message=null; Color color=Color.white;
+        if(phase==RacePhase.Countdown)
+        {
+            message=Mathf.Clamp(Mathf.CeilToInt(countdownEndsAt-Time.time),1,3).ToString();
+            color=new Color(1,.78f,.28f);
+        }
+        else if(Time.time<bannerUntil)
+        {
+            if(phase==RacePhase.Running) { message="START"; color=new Color(.65f,1,.48f); }
+            else if(phase==RacePhase.Finished) { message="FINISH"; color=new Color(1,.86f,.45f); }
+            else if(phase==RacePhase.Retired) { message="RETIRE"; color=new Color(1,.30f,.23f); }
+        }
+        if(message==null) return;
+        raceBanner.fontSize=phase==RacePhase.Countdown ? 150 : 114;
+        Rect rect=new Rect(0,height*.39f,width,height*.23f);
+        raceBanner.normal.textColor=new Color(0,0,0,.88f);
+        GUI.Label(new Rect(rect.x+4,rect.y+5,rect.width,rect.height),message,raceBanner);
+        raceBanner.normal.textColor=color;
+        GUI.Label(rect,message,raceBanner);
     }
 
     static float SegmentDistance(Vector2 p,Vector2 a,Vector2 b)
@@ -111,6 +195,7 @@ public sealed class DriveHud : MonoBehaviour
             heading.normal.textColor=new Color(1,.83f,.50f);
             panel=new GUIStyle(GUI.skin.box);
             hint=new GUIStyle(label){fontSize=14};
+            raceBanner=new GUIStyle(heading){fontSize=114,fontStyle=FontStyle.BoldAndItalic,alignment=TextAnchor.MiddleCenter,wordWrap=false};
         }
         Matrix4x4 old=GUI.matrix;
         float scale=Mathf.Max(.01f,Mathf.Min(Screen.width/1280f,Screen.height/720f));
@@ -120,8 +205,12 @@ public sealed class DriveHud : MonoBehaviour
         GUI.Label(new Rect(30,22,250,34),$"{Mathf.CeilToInt(remaining)/60:00}:{Mathf.CeilToInt(remaining)%60:00}   TOUGE",heading);
         GUI.Label(new Rect(30,58,250,27),$"{drive.Speed*3.6f:000} km/h    GEAR {(drive.ReverseGear ? "R" : drive.Gear.ToString())}",label);
         GUI.Label(new Rect(30,85,250,25),$"{(drive.IsDrifting ? "DRIFT " : "RPM ")}{(drive.IsDrifting ? drive.DriftAngle.ToString("0")+"°" : drive.EngineRpm.ToString("0"))}",label);
-        if(!running && result==null && GUI.Button(new Rect(30,113,128,27),"START RUN")) running=true;
-        if(result!=null) GUI.Label(new Rect(30,113,250,27),result,hint);
+        if(phase==RacePhase.Ready && GUI.Button(new Rect(30,113,128,27),"START RUN")) BeginRace();
+        if(phase==RacePhase.Finished || phase==RacePhase.Retired)
+        {
+            GUI.Label(new Rect(30,113,100,27),phase==RacePhase.Finished ? "FINISH" : "RETIRE",hint);
+            if(Time.time>=bannerUntil && GUI.Button(new Rect(132,113,110,27),"RETRY")) BeginRace();
+        }
         if(radio && radio.clip && GUI.Button(new Rect(30,145,142,27),radioOn ? "RADIO ON (R)" : "RADIO OFF (R)")) ToggleRadio();
 
         if(cueAvailable && Time.time<cueUntil)
@@ -147,6 +236,7 @@ public sealed class DriveHud : MonoBehaviour
         }
         GUI.Box(new Rect(16,height-38,620,26),"",panel);
         GUI.Label(new Rect(25,height-36,610,23),"WASD Drive   Space Handbrake   C Camera   H Lights   F Filter   RMB Orbit",hint);
+        DrawRaceBanner(width,height);
         GUI.matrix=old;
     }
     void OnDestroy()
