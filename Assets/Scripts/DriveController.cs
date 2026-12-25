@@ -1,7 +1,7 @@
 using UnityEngine;
 
 [RequireComponent(typeof(CharacterController))]
-public sealed class DriveController : MonoBehaviour
+public sealed partial class DriveController : MonoBehaviour
 {
     public float maxSpeed = 120f / 3.6f;
     public float brakeStrength = 6.05f;
@@ -27,7 +27,8 @@ public sealed class DriveController : MonoBehaviour
     public bool IsDrifting { get; private set; }
     public bool RaceCountdownLocked { get; private set; }
     public bool OwnsCollider(Collider collider) => collider &&
-        (collider.transform == transform || collider.transform.IsChildOf(transform));
+        (collider.transform == transform || collider.transform.IsChildOf(transform) ||
+         (slipBody && collider.attachedRigidbody == slipBody));
     const float DriftEnter = 12f, DriftExit = 8f;
     const float GripRecoveryAngle = 12f; // regain grip before the chassis is perfectly aligned
 
@@ -74,7 +75,11 @@ public sealed class DriveController : MonoBehaviour
         footprint.size = FootHalf * 2;
         footprint.isTrigger = true;
     }
-    void Start() { presentation = GetComponent<CarPresentation>(); }
+    void Start()
+    {
+        presentation = GetComponent<CarPresentation>();
+        SetSlipMode(true);
+    }
 
     // Restart from the original grid, including when the player has been
     // free-roaming. Clear momentum and keep input locked until START.
@@ -83,8 +88,14 @@ public sealed class DriveController : MonoBehaviour
         RaceCountdownLocked=true;
         controller.enabled=false;
         transform.SetPositionAndRotation(position,rotation);
-        controller.enabled=true;
+        if (SlipMode) ResetSlipBody(position,rotation);
+        else controller.enabled=true;
         Physics.SyncTransforms();
+        ResetHandling();
+    }
+
+    void ResetHandling()
+    {
         velocity=Vector3.zero;
         yawRate=steering=handbrake=pedal=vertical=reverseTime=rearWheelSpin=0;
         reverseSelected=reverseBraking=arcadeSlideLatched=handbrakeWasPressed=false;
@@ -116,8 +127,22 @@ public sealed class DriveController : MonoBehaviour
     void Update()
     {
         railVisualContactTime = Mathf.Max(0,railVisualContactTime-Time.deltaTime);
+        if (SlipMode)
+        {
+            // Read the interpolated render pose before camera and finish checks.
+            transform.SetPositionAndRotation(slipBody.transform.position,slipBody.transform.rotation);
+            velocity = Vector3.ProjectOnPlane(slipBody.linearVelocity,Vector3.up);
+            UpdateDriftState();
+        }
+        if (Input.GetKeyDown(KeyCode.M) && !RaceCountdownLocked)
+        {
+            if (Speed < .15f && (SlipMode ? slipGrounded : controller.isGrounded))
+                SetSlipMode(!SlipMode);
+            else ModeHintUntil = Time.time + 1.6f;
+        }
         if(RaceCountdownLocked)
         {
+            if (SlipMode) return;
             // Let the capsule settle vertically, but do not accept driving
             // inputs or allow a rolling start on the uphill grid.
             float settle=Mathf.Min(Time.deltaTime,.05f);
@@ -129,6 +154,11 @@ public sealed class DriveController : MonoBehaviour
         float steer = (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1 : 0)
                     - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
         bool handbrakePressed = Input.GetKey(KeyCode.Space);
+        if (SlipMode)
+        {
+            ReadSlipInput(throttle,brake,steer,handbrakePressed);
+            return;
+        }
         float frame = Mathf.Min(Time.deltaTime, .08f);
         if (frame <= 0) return;
         int steps = Mathf.CeilToInt(frame / .01f);
@@ -220,16 +250,10 @@ public sealed class DriveController : MonoBehaviour
         return true;
     }
 
-    // Space alone arms a slide; steering bends
-    // world velocity and the chassis develops a separate, smoothly changing
-    // heading offset. No road following, snap-to-apex or scripted route.
-    void SimulateArcade(float dt, float throttle, float brake, float steer, bool handbrakePressed)
+    // Both solvers share keyboard intent and drift entry/recovery rules.
+    void UpdateDriftInputs(float dt, float speed, float throttle, float brake, float steer,
+        bool handbrakePressed, bool reversing, out float steerAmount, out bool opposite, out bool lockedSteer)
     {
-        Vector3 previousVelocity = velocity;
-        float speed = velocity.magnitude;
-        float longitudinal = Vector3.Dot(velocity,transform.forward);
-        bool reversing = longitudinal < -.01f && longitudinal < -speed*.5f;
-        bool noPedals = throttle < .01f && brake < .01f;
         steering = Mathf.MoveTowards(steering,steer,dt*(Mathf.Abs(steer) < .01f ? 9 : 8));
         handbrake = Mathf.MoveTowards(handbrake,handbrakePressed ? 1 : 0,dt*(handbrakePressed ? 14 : 20));
         pedal = Mathf.MoveTowards(pedal,brake,dt*(brake > pedal ? 7 : 9));
@@ -239,7 +263,7 @@ public sealed class DriveController : MonoBehaviour
         handbrakeWasPressed = handbrakePressed;
         arcadeEntryWindow = Mathf.Max(0,arcadeEntryWindow-dt);
         if (freshHandbrake && !arcadeSlideLatched && !reversing) arcadeEntryWindow = .45f;
-        float steerAmount = Mathf.Abs(steering);
+        steerAmount = Mathf.Abs(steering);
         if (arcadeSlideLatched && (reversing || speed < 2.5f))
         {
             arcadeSlideLatched = false;
@@ -263,8 +287,8 @@ public sealed class DriveController : MonoBehaviour
             arcadeDirection = Mathf.Sign(steer);
             arcadeEntryWindow = arcadeGripRecovery = 0;
         }
-        bool opposite = arcadeSlideLatched && arcadeDirection*steer < -.12f;
-        bool lockedSteer = arcadeSlideLatched && handbrakePressed && arcadeDirection*steer > .12f;
+        opposite = arcadeSlideLatched && arcadeDirection*steer < -.12f;
+        lockedSteer = arcadeSlideLatched && handbrakePressed && arcadeDirection*steer > .12f;
         // Preserve rear lock and drift strength even while the smoothed
         // steering traverses the center during a direction change.
         bool same = arcadeSlideLatched && (arcadeDirection*steering > .12f || lockedSteer);
@@ -293,7 +317,17 @@ public sealed class DriveController : MonoBehaviour
         arcadeDrift = Mathf.MoveTowards(arcadeDrift,goal,
             dt*(goal>arcadeDrift ? Mathf.Lerp(4.5f,7.5f,handbrakeSlide) :
                 arcadeGripRecovery>0 || !arcadeSlideLatched ? 3.0f : 1.45f));
+    }
 
+    void SimulateArcade(float dt, float throttle, float brake, float steer, bool handbrakePressed)
+    {
+        Vector3 previousVelocity = velocity;
+        float speed = velocity.magnitude;
+        float longitudinal = Vector3.Dot(velocity,transform.forward);
+        bool reversing = longitudinal < -.01f && longitudinal < -speed*.5f;
+        bool noPedals = throttle < .01f && brake < .01f;
+        UpdateDriftInputs(dt,speed,throttle,brake,steer,handbrakePressed,reversing,
+            out float steerAmount,out bool opposite,out bool lockedSteer);
         // Speed is independent of the chassis yaw. Only pedals, slope and
         // modest rolling scrub change its magnitude, not an artificial
         // cancellation of sideways velocity.
@@ -426,6 +460,16 @@ public sealed class DriveController : MonoBehaviour
             if (arcadeSlideLatched) arcadeEntryWindow = 0;
             arcadeSlideLatched = false;
         }
+        UpdateInstruments(dt,throttle,newSpeed);
+        Vector3 accel = (velocity-previousVelocity)/dt;
+        float blend = 1-Mathf.Exp(-8*dt);
+        lateralAcceleration = Mathf.Lerp(lateralAcceleration,Mathf.Clamp(Vector3.Dot(accel,transform.right),-13,13),blend);
+        longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,Mathf.Clamp((newSpeed-speed)/dt,-20,20),blend);
+        MoveVehicle(dt,noPedals);
+    }
+
+    void UpdateInstruments(float dt,float throttle,float newSpeed)
+    {
         rearWheelSpin = Mathf.MoveTowards(rearWheelSpin,arcadeDrift*throttle*(1-handbrake)*.35f,dt*4);
         // Gear and revs remain an arcade estimate, using speed and wheelspin.
         float wheelRpm = newSpeed/(2*Mathf.PI*.34f)*60;
@@ -437,11 +481,6 @@ public sealed class DriveController : MonoBehaviour
             else if (gearRpm < 3000 && gear > 1) { gear--; shiftTime=.18f; }
         }
         rpm = Mathf.MoveTowards(rpm,Mathf.Clamp(wheelRpm*Ratios[gear-1]*6.8f*(1+rearWheelSpin),900,7000),dt*14000);
-        Vector3 accel = (velocity-previousVelocity)/dt;
-        float blend = 1-Mathf.Exp(-8*dt);
-        lateralAcceleration = Mathf.Lerp(lateralAcceleration,Mathf.Clamp(Vector3.Dot(accel,transform.right),-13,13),blend);
-        longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,Mathf.Clamp((newSpeed-speed)/dt,-20,20),blend);
-        MoveVehicle(dt,noPedals);
     }
 
     // Shared collision and grounding path for forward and reverse.
@@ -630,7 +669,7 @@ public sealed class DriveController : MonoBehaviour
             highestSupport=Mathf.Max(highestSupport,supportHeights[i]);
             normalSum+=best.normal; grounded++;
         }
-        if(!controller.isGrounded && highestSupport<-.60f)
+        if(!(SlipMode ? slipGrounded : controller.isGrounded) && highestSupport<-.60f)
         {
             grounded=0;
             for(int i=0;i<4;i++) wheelGroundValid[i]=false;

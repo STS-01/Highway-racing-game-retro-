@@ -202,7 +202,10 @@ public sealed class DriveHud : MonoBehaviour
         float scale=Mathf.Max(.01f,Mathf.Min(Screen.width/1280f,Screen.height/720f));
         GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
         float width=Screen.width/scale, height=Screen.height/scale;
-        GUI.Box(new Rect(16,16,278,radio && radio.clip ? 175 : 139),"",panel);
+        GUI.Box(new Rect(16,16,278,radio && radio.clip ? 198 : 162),"",panel);
+        string mode = drive.SlipMode ? "SLIP ANGLE" : "TOUGE ARCADE";
+        string modeHint = Time.time < drive.ModeHintUntil ? "Stop to switch" : "M";
+        GUI.Label(new Rect(30,radio && radio.clip ? 174 : 145,255,25),$"{mode}   [{modeHint}]",hint);
         GUI.Label(new Rect(30,22,250,34),$"{Mathf.CeilToInt(remaining)/60:00}:{Mathf.CeilToInt(remaining)%60:00}   TOUGE",heading);
         GUI.Label(new Rect(30,58,250,27),$"{drive.Speed*3.6f:000} km/h    GEAR {(drive.ReverseGear ? "R" : drive.Gear.ToString())}",label);
         GUI.Label(new Rect(30,85,250,25),$"{(drive.IsDrifting ? "DRIFT " : "RPM ")}{(drive.IsDrifting ? drive.DriftAngle.ToString("0")+"°" : drive.EngineRpm.ToString("0"))}",label);

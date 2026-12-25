@@ -27,7 +27,10 @@ Original single-car night-time mountain touge arcade, with a compact 1980s Japan
 
 ## Handling: accepted arcade behavior
 
-Only TOUGE arcade handling remains. Do not restore the old rally mode, rolling-sphere experiment, AWD prototype, or driving-mode switch. The current `DriveController` uses a CharacterController, custom velocity and yaw simulation, collision footprint/sweeps, and a separate visual chassis pose; it is not a Unity WheelCollider or rigidbody wheel simulation.
+SLIP ANGLE starts by default. Press M while stopped on the ground outside the countdown to compare with TOUGE ARCADE. The HUD shows the active mode. Keep both arcade models available for comparison. Do not restore the old rally, rolling-sphere or AWD experiments.
+
+- SLIP ANGLE uses a dynamic Rigidbody, measured planar slip, and separate velocity and yaw control in FixedUpdate. Keep it strictly arcade. Avoid WheelColliders, individual tire forces, slip curves and realistic tire simulation. Wheel suspension is visual.
+- TOUGE ARCADE retains the CharacterController, custom movement, footprint sweeps and separate visual chassis pose. Both modes share the input and drift recovery rules.
 
 - Normal steering with throttle should grip; lift-off/braking can produce a little controlled slip, not an automatic sustained drift. Fresh Space press arms/latches a drift, rear lock increases rotation, and drift persists after release. Holding Space should not be required to sustain drift.
 - Preserve inertia, steerable drift and controllable hairpins; avoid sudden opposite yaw at handbrake release, snap-to-angle behavior or a block-like rotation. Ease visually into the maximum angle, smoothly recover grip, and retain restored (pre-reduction) drift steering sensitivity.
@@ -40,7 +43,8 @@ Only TOUGE arcade handling remains. Do not restore the old rally mode, rolling-s
 
 | File | Responsibility |
 | --- | --- |
-| `Assets/Scripts/DriveController.cs` | Drive inputs, arcade drift state, reverse/gear/RPM, speed, collisions, support plane, visual yaw/suspension |
+| `Assets/Scripts/DriveController.cs` | Shared inputs, drift state, instruments, mode selection, visual suspension and original TOUGE ARCADE solver |
+| `Assets/Scripts/DriveController.Slip.cs` | SLIP ANGLE Rigidbody, ground support, reverse, speed, slip feedback and yaw |
 | `Assets/Scripts/CarPresentation.cs` | Procedural car geometry, fenders, wheels/coilovers, lamps, smoke and skid/trail visuals |
 | `Assets/Scripts/DrivingCamera.cs` | Chase follow/orbit/return, rigid bumper mounting, hood view, filter, speed FOV/blur/shake |
 | `Assets/Scripts/PrototypeWorld.cs` | Runtime world bootstrap, route/terrain/forest/grass, road/rails, stage areas, turn cue data, streetlights and car spawn |
