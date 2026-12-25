@@ -12,7 +12,7 @@ public sealed partial class DriveController : MonoBehaviour
     public float Handbrake => handbrake;
     public float RearWheelSpin => rearWheelSpin;
     public float ArcadeDrift => arcadeDrift;
-    public bool ArcadeEntryReady => arcadeEntryWindow > .01f;
+    public bool ArcadeEntryReady => !SlipMode && arcadeEntryWindow > .01f;
     public Transform bodyVisual;
     public Camera followCamera;
     public float Steering => steering;
@@ -121,7 +121,10 @@ public sealed partial class DriveController : MonoBehaviour
         // Reverse driving and near-zero speeds do not count as drifting.
         bool eligible = Speed > 5 && Vector3.Dot(velocity, transform.forward) > 1;
         float angle = Mathf.Abs(DriftAngle);
-        IsDrifting = arcadeSlideLatched && eligible && angle >= (IsDrifting ? DriftExit : DriftEnter);
+        // Slip mode reports what the car is doing. Only the original mode
+        // requires an armed handbrake slide to display DRIFT.
+        IsDrifting = (SlipMode ? slipGrounded : arcadeSlideLatched) && eligible &&
+            angle >= (IsDrifting ? DriftExit : DriftEnter);
     }
 
     void Update()
@@ -250,7 +253,7 @@ public sealed partial class DriveController : MonoBehaviour
         return true;
     }
 
-    // Both solvers share keyboard intent and drift entry/recovery rules.
+    // Original TOUGE ARCADE only. SLIP ANGLE has independent dynamics.
     void UpdateDriftInputs(float dt, float speed, float throttle, float brake, float steer,
         bool handbrakePressed, bool reversing, out float steerAmount, out bool opposite, out bool lockedSteer)
     {

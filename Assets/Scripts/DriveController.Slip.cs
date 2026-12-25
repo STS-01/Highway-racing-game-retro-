@@ -8,7 +8,7 @@ public sealed partial class DriveController
     Rigidbody slipBody;
     PhysicsMaterial slideMaterial;
     bool slipGrounded, spaceHeld, spaceQueued;
-    float gasInput, brakeInput, steerInput;
+    float gasInput, brakeInput, steerInput, power;
     const float SupportRadius = .62f;
     const float SupportHeight = .64f;
 
@@ -70,7 +70,7 @@ public sealed partial class DriveController
         slipBody.rotation = rotation;
         slipBody.linearVelocity = slipBody.angularVelocity = Vector3.zero;
         slipGrounded = spaceHeld = spaceQueued = false;
-        gasInput = brakeInput = steerInput = 0;
+        gasInput = brakeInput = steerInput = power = 0;
     }
 
     void OnDestroy()
@@ -85,7 +85,7 @@ public sealed partial class DriveController
         brakeInput = brake;
         steerInput = steer;
         spaceHeld = held;
-        // A quick tap between physics ticks must still arm a slide.
+        // Capture even a tap shorter than one physics tick.
         spaceQueued |= Input.GetKeyDown(KeyCode.Space);
     }
 
@@ -113,6 +113,8 @@ public sealed partial class DriveController
         if (!SlipMode || !slipBody) return;
         float dt = Time.fixedDeltaTime;
         Vector3 current = slipBody.linearVelocity;
+        bool pulling = spaceHeld || spaceQueued;
+        spaceQueued = false;
         slipGrounded = FindSupport(out RaycastHit support);
         if (!slipGrounded)
         {
@@ -128,24 +130,19 @@ public sealed partial class DriveController
         if (!RaceCountdownLocked)
         {
             Vector3 forward = slipBody.rotation * Vector3.forward;
-            bool lockRear = spaceHeld || spaceQueued;
-            if (spaceQueued) handbrakeWasPressed = false;
-            spaceQueued = false;
-            UpdateDriftInputs(dt,speed,gasInput,brakeInput,steerInput,lockRear,
-                reverseSelected,out _,out bool catching,out bool lockedSteer);
             SelectSlipGear(ref speed,dt);
             Vector3 facing = reverseSelected ? -forward : forward;
             Vector3 travel = speed > .08f ? flat / speed : facing;
-            float slip = Vector3.SignedAngle(travel,facing,Vector3.up) * Mathf.Deg2Rad;
+            float side = Vector3.Cross(travel,facing).y;
+            float along = Vector3.Dot(travel,facing);
             float grade = Mathf.Clamp(Vector3.Dot(support.normal,travel)*10f,-3,3);
-            float targetSpeed = SlipSpeed(speed,grade,lockRear,dt);
-            if (targetSpeed > .01f)
-            {
-                yaw = SlipYaw(slip,targetSpeed,catching,lockedSteer,dt);
-                next = Quaternion.AngleAxis(arcadeTravelRate * dt * Mathf.Rad2Deg,Vector3.up)
-                    * travel * targetSpeed;
-            }
-            else arcadeTravelRate = 0;
+            StepMomentum(dt,speed,side,along,grade,pulling,slipBody.angularVelocity.y,
+                out float targetSpeed,out yaw);
+            next = Quaternion.AngleAxis(arcadeTravelRate * dt * Mathf.Rad2Deg,Vector3.up)
+                * travel * targetSpeed;
+            // Presentation only. This blend never feeds the Rigidbody.
+            arcadeDrift = reverseSelected ? 0 : Mathf.InverseLerp(.12f,.65f,Mathf.Abs(side))
+                * Mathf.InverseLerp(2.5f,6,speed);
             longitudinalAcceleration = Mathf.Lerp(longitudinalAcceleration,
                 Mathf.Clamp((targetSpeed-speed)/dt,-20,20),1-Mathf.Exp(-8*dt));
             if (reverseSelected)
@@ -185,79 +182,69 @@ public sealed partial class DriveController
             }
         }
         reverseBraking = reverseSelected && gasInput > 0;
-        if (reverseSelected)
-        {
-            arcadeSlideLatched = false;
-            arcadeEntryWindow = arcadeDrift = arcadeDirection = arcadeGripRecovery = handbrakeSlide = 0;
-        }
     }
 
-    float SlipSpeed(float speed,float grade,bool lockRear,float dt)
+    // Resolve the arcade drive and grip accelerations in the direction of
+    // travel and perpendicular to it. Positive side means the nose points
+    // right of momentum. Both projections stay continuous through a spin.
+    void StepMomentum(float dt, float speed, float side, float along, float grade,
+        bool pulling, float currentYaw, out float nextSpeed, out float nextYaw)
     {
+        // Cross center quickly when reversing the keyboard input. The body
+        // still has to shed its existing angular momentum.
+        float response = steerInput*steering < 0 ? 22 : steerInput == 0 ? 12 : 8;
+        steering = Mathf.MoveTowards(steering,steerInput,dt*response);
+        pedal = Mathf.MoveTowards(pedal,brakeInput,dt*9);
+        // Pull quickly, then let lateral grip rebuild progressively on release.
+        handbrake = Mathf.MoveTowards(handbrake,pulling ? 1 : 0,dt*(pulling ? 19 : 2.5f));
         bool braking = reverseSelected ? gasInput > 0 : brakeInput > 0;
-        bool driving = reverseSelected ? brakeInput > 0 : gasInput > 0;
-        float limit = reverseSelected ? maxSpeed*.30f : maxSpeed;
-        float acceleration;
-        if (braking)
-            acceleration = reverseSelected ? -brakeStrength : -8.8f*pedal;
-        else if (driving)
-            acceleration = reverseSelected ? 6f :
-                Mathf.Lerp(7.2f,3f,speed/maxSpeed) * Mathf.Lerp(1,.48f,arcadeDrift);
-        else
-            acceleration = -.9f - .55f*arcadeDrift;
+        bool driving = !braking && (reverseSelected ? brakeInput > 0 : gasInput > 0);
+        power = Mathf.MoveTowards(power,driving ? 1 : 0,dt*6);
+        float lockAmount = reverseSelected ? 0 : handbrake;
+        float speedFactor = Mathf.Clamp01(speed/8);
+        float sideways = Mathf.Abs(side)*speedFactor;
+        float slide = sideways*sideways/(.16f+sideways*sideways);
+        float gas = reverseSelected ? 0 : power;
+        float thrust = driving ? (reverseSelected ? 6f : Mathf.Lerp(7.2f,3f,speed/maxSpeed)*power) : 0;
+        thrust *= 1-handbrake;
 
-        if (speed >= StopSpeed || (driving && !braking)) acceleration += grade;
-        if (arcadeSlideLatched && !driving && !braking)
-            acceleration = Mathf.Min(acceleration,-.6f);
-        if (lockRear)
-            acceleration = Mathf.Min(acceleration,-HandbrakeDeceleration*handbrake);
-        float result = Mathf.Clamp(speed + dt*acceleration,0,limit);
-        return !driving && !braking && result < StopSpeed ? 0 : result;
-    }
-
-    // Positive slip means the nose is pointing right of the travel vector.
-    // The two rates below are in rad/s. PhysX advances the body and resolves
-    // contacts; each new tick reads the resulting momentum and angular speed.
-    float SlipYaw(float slip,float speed,bool catching,bool lockedSteer,float dt)
-    {
-        float slide = reverseSelected ? 0 : arcadeDrift;
-        float speedBlend = Mathf.InverseLerp(4,22,speed);
-        float steer = reverseSelected ? -steering : steering;
-        if (lockedSteer) steer = Mathf.Lerp(steer,steerInput,.75f);
-        float turnLimit = Mathf.Min(speed/Mathf.Lerp(4.2f,3.1f,slide),
-            Mathf.Lerp(16,36,slide)*(1+.30f*handbrakeSlide)/Mathf.Max(1,speed));
-        turnLimit = Mathf.Min(turnLimit,reverseSelected ? 1.4f : 2.95f);
-
-        // Redirect the actual momentum gradually. With grip, the velocity
-        // catches up to the nose quickly. Sliding keeps a wider separation.
-        float grip = Mathf.Lerp(9f,1.5f,slide);
-        float slipTurn = Mathf.Clamp(slip*grip,-turnLimit,turnLimit);
-        float demand = steer*turnLimit;
-        float pathRate = Mathf.Lerp(demand,slipTurn,Mathf.Lerp(.08f,.32f,slide));
-        if (lockedSteer && slip*arcadeDirection < 0) pathRate = demand;
-        arcadeTravelRate = Mathf.Lerp(arcadeTravelRate,pathRate,1-Mathf.Exp(-13*dt));
-
-        float desiredSlip = 0;
-        if (arcadeSlideLatched)
+        // Thrust acts along the nose. It loses pulling power sideways and
+        // opposes momentum when the chassis has spun past perpendicular.
+        float drag = driving ? 0 : .9f;
+        float scrub = sideways*sideways*(1.3f + 3f*(1-gas));
+        float acceleration = thrust*along - drag - scrub;
+        if (braking) acceleration = reverseSelected ? -brakeStrength : -8.8f*pedal;
+        if (speed >= StopSpeed || driving) acceleration += grade;
+        if (!driving && !braking && sideways > .16f)
+            acceleration = Mathf.Min(acceleration,-.6f*slide);
+        if (pulling) acceleration = Mathf.Min(acceleration,-HandbrakeDeceleration*handbrake);
+        nextSpeed = Mathf.Clamp(speed + dt*acceleration,0,reverseSelected ? maxSpeed*.30f : maxSpeed);
+        if (!driving && !braking && nextSpeed < StopSpeed) nextSpeed = 0;
+        if (nextSpeed < .01f)
         {
-            float angle = Mathf.Lerp(26,38,speedBlend) + 14*handbrakeSlide;
-            desiredSlip = arcadeDirection*angle*slide*Mathf.Deg2Rad;
-            if (arcadeGripRecovery >= .72f && Mathf.Abs(slip) < GripRecoveryAngle*Mathf.Deg2Rad)
-            {
-                arcadeSlideLatched = false;
-                arcadeDirection = arcadeEntryWindow = arcadeGripRecovery = 0;
-                desiredSlip = 0;
-            }
+            nextYaw = arcadeTravelRate = 0;
+            return;
         }
-        else if (!reverseSelected && (gasInput == 0 || brakeInput > 0))
-            desiredSlip = steer*Mathf.Lerp(4,6,pedal)*speedBlend*Mathf.Deg2Rad;
 
-        // Feedback on measured slip lets the chassis ease into angle and
-        // recover from a wall deflection without snapping the travel vector.
-        float correctionLimit = lockedSteer ? 3.6f : catching ? 2.4f : 1.9f;
-        float correction = Mathf.Clamp((desiredSlip-slip)*6f,-correctionLimit,correctionLimit);
-        float desiredYaw = arcadeTravelRate + correction*Mathf.Clamp01(speed/3f);
-        float actualYaw = slipBody.angularVelocity.y;
-        return Mathf.Clamp(Mathf.Lerp(actualYaw,desiredYaw,1-Mathf.Exp(-19*dt)),-5.6f,5.6f);
+        // Grip turns the momentum vector toward the chassis axis. Its
+        // acceleration budget limits how tightly the path can bend at speed.
+        // During a spin the chassis can travel tail first without a 180 snap.
+        float grip = Mathf.Lerp(12f,3.4f,slide)*(1-.27f*gas*slide);
+        float budget = Mathf.Lerp(22f,35f,slide);
+        float lateral = Mathf.Clamp(speed*side*along*grip,-budget,budget);
+        lateral *= 1-.87f*lockAmount;
+        lateral += thrust*side;
+        arcadeTravelRate = Mathf.Clamp(lateral/Mathf.Max(speed,1),-3.5f,3.5f);
+
+        // Steering adds angular acceleration. Damping and the current
+        // sideways motion resist rotation. No angle target or yaw reset.
+        float authority = Mathf.Min(speed/4.2f, (15f+slide*(12f+8f*gas))/Mathf.Max(speed,1));
+        authority = Mathf.Min(authority,reverseSelected ? 1.4f : 2.2f);
+        float extraTurn = Mathf.Lerp(.65f,2.4f,Mathf.InverseLerp(7,20,speed))*lockAmount;
+        float turnInput = steering*(reverseSelected ? -authority :
+            authority + speedFactor*(extraTurn + .14f*pedal));
+        float stabilizer = side*speedFactor*(1-lockAmount)*Mathf.Lerp(.95f,.35f,gas);
+        float damping = Mathf.Lerp(10f,5.5f,slide);
+        nextYaw = currentYaw + (turnInput - stabilizer - currentYaw)*(1-Mathf.Exp(-damping*dt));
     }
 }

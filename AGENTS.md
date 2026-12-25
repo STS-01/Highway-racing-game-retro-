@@ -1,4 +1,4 @@
-# TOUGE: Midnight Run — Codex project guide
+# TOUGE: Midnight Run — Project guide
 
 ## Repository and workflow
 
@@ -7,7 +7,8 @@
 - Open `Assets/Scenes/Touge.unity` and enter Play mode. An apparently empty edit-mode scene is expected: `PrototypeWorld` launches after scene load and constructs the playable world at runtime. `TOUGE/Initialize project` is the editor setup command, not an automated test.
 - Developer prefers iterative, focused patches followed by their own manual Unity playtest, often with screenshots or videos. Automated playtesting and the separate proving ground were explicitly canceled. Do not reintroduce them. Static checks, code review, compilation checks when available, and a short manual regression checklist are welcome.
 - Read the current implementation and recent Git history before tuning. Keep changes scoped to the request; preserve previous accepted tuning and controls. Explain changed behavior and anything not verified. Do not claim playtesting or video inspection unless actually performed.
-- Existing workflow has used direct commits to `unity` followed by the user's GitHub Desktop pull. In a new Codex local workspace, preserve uncommitted edits, inspect branch/status/diff before changing anything, and let the user review the diff before pushing unless they explicitly authorize a push. Never reset, clean, overwrite local Unity settings or force-push. Do not commit Unity-generated Library, Temp, Logs, UserSettings, local caches, or unrelated editor rewrites. Keep necessary Unity .meta files with new assets.
+- The user authorizes direct pushes to GitHub's `unity` branch for every completed project change. Check the diff, run relevant checks, commit the requested changes and push without asking again unless the user requests otherwise. Verify the remote update and report the commit or any blocker. The user pulls updates into Unity using GitHub Desktop. Keep replies focused on the game and skip reminders about the coding environment.
+- Inspect branch, status and diff before editing. Preserve uncommitted work. Never reset, clean, overwrite local Unity settings or force-push. Do not commit Unity-generated Library, Temp, Logs, UserSettings, local caches, or unrelated editor rewrites. Keep necessary Unity .meta files with new assets.
 
 ## Creative direction
 
@@ -29,13 +30,19 @@ Original single-car night-time mountain touge arcade, with a compact 1980s Japan
 
 SLIP ANGLE starts by default. Press M while stopped on the ground outside the countdown to compare with TOUGE ARCADE. The HUD shows the active mode. Keep both arcade models available for comparison. Do not restore the old rally, rolling-sphere or AWD experiments.
 
-- SLIP ANGLE uses a dynamic Rigidbody, measured planar slip, and separate velocity and yaw control in FixedUpdate. Keep it strictly arcade. Avoid WheelColliders, individual tire forces, slip curves and realistic tire simulation. Wheel suspension is visual.
-- TOUGE ARCADE retains the CharacterController, custom movement, footprint sweeps and separate visual chassis pose. Both modes share the input and drift recovery rules.
+- SLIP ANGLE uses a dynamic Rigidbody and separate momentum and yaw calculations in FixedUpdate. Keep it strictly arcade. Avoid WheelColliders, individual tire forces, slip curves and realistic tire simulation. Wheel suspension is visual.
+- In SLIP ANGLE, a handbrake pull weakens lateral grip. Steering, throttle, existing angular velocity and travel direction determine the slide. Countersteer to catch it, or continue through center with reduced grip to transfer. Excess rotation can spin the car. Keep drift detection and visual countersteering separate from physics. Do not add a drift latch, target angle, scripted transfer or automatic grip catch to this mode.
+- TOUGE ARCADE retains the CharacterController, custom movement, footprint sweeps and separate visual chassis pose.
+
+### Original TOUGE ARCADE only
 
 - Normal steering with throttle should grip; lift-off/braking can produce a little controlled slip, not an automatic sustained drift. Fresh Space press arms/latches a drift, rear lock increases rotation, and drift persists after release. Holding Space should not be required to sustain drift.
 - Preserve inertia, steerable drift and controllable hairpins; avoid sudden opposite yaw at handbrake release, snap-to-angle behavior or a block-like rotation. Ease visually into the maximum angle, smoothly recover grip, and retain restored (pre-reduction) drift steering sensitivity.
 - Countersteer without Space restores grip before perfect alignment. Progressive throttle recovery also restores grip; countersteer WITH Space instead transfers the drift direction. Powered drifts should retain acceleration when Space is released; drifting without W can gradually scrub speed.
-- Latest gameplay change at `74a67f4`: holding Space must progressively slow the car even with W held (and in reverse). `HandbrakeDeceleration = 1.55f` m/s² minimum net slowdown at full rear lock; no artificial fixed-speed plateau. Do not undo drift latch on release. This is the latest code change known at handoff, not yet confirmed by a new manual playtest.
+
+### Both modes
+
+- Holding Space must progressively slow the car even with W held or in reverse. The minimum commanded slowdown at full lock is 1.55 m/s².
 - Grounded chassis should follow the four-wheel terrain support plane and pitch/roll over asphalt/grass transitions; visual weight transfer rolls outward, not toward the turn. Front wheels visually countersteer during drift without overriding player input. Suspensions should not let wheels visibly phase into the body.
 - Collision footprint must cover the compact car without creating guardrail snagging or abruptly canceling tangential motion. Protect against poles/props trapping the car, including near finish; preserve legitimate collisions and manual recovery. Resting car should not creep sideways.
 
@@ -63,7 +70,7 @@ The older README controls list is stale (N rain and L racing line were removed);
 ## Regression checklist (manual, only as relevant to a patch)
 
 - Enter Play mode, check Console for new errors, start race, verify countdown/input lock/timer and finish/retire/retry.
-- Test normal turn under W, lift-off/braking slip, Space drift entry/release, countersteer recovery, throttle recovery, Space + opposite steering transfer, and holding W + Space at speed (must slow continuously).
+- In SLIP ANGLE, compare a short Space tap with a long pull while turning. Check recovery by easing off and countersteering, powered slides, momentum through a direction change and spinouts. In TOUGE ARCADE, check the classic latch, throttle recovery and handbrake transfer. Check W + Space slowdown in both.
 - Test reverse, standstill/no creep, tight hairpins, shallow guardrail grazes and collisions with roadside/finish props, grass slopes.
 - Cycle cameras, orbit/recenter chase, rigid bumper view, usable hood view, headlight open/close and brake lamps.
 - Check distant streetlight pools (regression reported in the past), wide headlight beams, sky, depth-tested signs, speed effects, wheel attachment and terrain visual alignment.
