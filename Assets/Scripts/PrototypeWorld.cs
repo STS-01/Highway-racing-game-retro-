@@ -3,6 +3,10 @@ using UnityEngine;
 
 public sealed class PrototypeWorld : MonoBehaviour
 {
+    // Lateral offsets in metres from the unchanged route centerline.
+    public const float RoadHalfWidth = 5.5f;
+    public const float RailCenter = RoadHalfWidth + .75f;
+    const float EdgeOuter = RoadHalfWidth - .16f, EdgeInner = EdgeOuter - .12f;
     readonly List<Vector3> route = new List<Vector3>();
     readonly List<float> routeDistance = new List<float>();
     readonly List<TurnSection> turns = new List<TurnSection>();
@@ -369,7 +373,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         float ground = natural;
         if (info.x <= 130)
         {
-            float bank = 13*SmoothRange(5,25,info.x) + 5*detail*SmoothRange(7,24,info.x);
+            float bank = 13*SmoothRange(RoadHalfWidth+1,25,info.x)
+                + 5*detail*SmoothRange(RoadHalfWidth+3,24,info.x);
             ground = Mathf.Lerp(info.y-.65f+bank,natural,SmoothRange(32,85,info.x));
         }
         // Grade the staging pads into the surrounding mountain terrain.
@@ -671,10 +676,10 @@ public sealed class PrototypeWorld : MonoBehaviour
             for(int sign=-1;sign<=1;sign+=2)
             for(int j=0;j<5;j++)
             {
-                float offset=j<3 ? RandomRange(random,5.35f,9.2f) : RandomRange(random,9.2f,16.5f);
+                float offset=j<3 ? RandomRange(random,RailCenter+.8f,9.2f) : RandomRange(random,9.2f,16.5f);
                 Vector3 p=route[i]+side*sign*offset+along*RandomRange(random,-1.5f,1.5f);
                 float distance=RoadInfo(p.x,p.z).x;
-                if(distance<5.2f || distance>19 || InStageArea(p.x,p.z)) continue;
+                if(distance<RailCenter+.6f || distance>19 || InStageArea(p.x,p.z)) continue;
                 int shade=random.Next(3);
                 var key=new Vector3Int(Mathf.FloorToInt(p.x/32),Mathf.FloorToInt(p.z/32),shade);
                 if(!groups.TryGetValue(key,out var batch)) groups[key]=batch=new List<Matrix4x4>();
@@ -758,7 +763,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             next += 22; // denser alternating street lighting
             Vector3 side = Side(i)*sideSign;
             sideSign = -sideSign;
-            Vector3 foot = route[i] + side*6.3f;
+            Vector3 foot = route[i] + side*(RailOffset(i)+1.4f);
             foot.y = Mathf.Max(route[i].y-.08f,MeshGroundHeight(foot.x,foot.z));
             Vector3 inward = -side;
             Vector3 top = foot + Vector3.up*5.8f;
@@ -772,7 +777,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             streetCases.Add(StreetBox(fixture,facing,new Vector3(.43f,.18f,.95f)));
             streetFaces.Add(StreetBox(fixture-Vector3.up*.10f,facing,new Vector3(.34f,.035f,.78f)));
             streetPositions.Add(fixture-Vector3.up*.15f);
-            streetDirections.Add((Vector3.down+inward*.22f).normalized);
+            streetDirections.Add((Vector3.down+inward*.45f).normalized);
             streetRouteIndices.Add(i);
         }
         BuildRoadLightPools();
@@ -795,7 +800,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         var shader=Resources.Load<Shader>("TougeRoadLight");
         if(!shader || !shader.isSupported || streetRouteIndices.Count==0) return;
         streetPoolMaterial=new Material(shader);
-        const int across=9;
+        const int across=13;
         var vertices=new List<Vector3>();
         var colors=new List<Color>(); var triangles=new List<int>();
         var targets=new Vector3[streetPositions.Count];
@@ -812,7 +817,7 @@ public sealed class PrototypeWorld : MonoBehaviour
             Vector3 side=Side(i);
             for(int j=0;j<across;j++)
             {
-                Vector3 p=route[i]+side*Mathf.Lerp(-4,4,j/(float)(across-1))+Vector3.up*.118f;
+                Vector3 p=route[i]+side*Mathf.Lerp(-RoadHalfWidth,RoadHalfWidth,j/(float)(across-1))+Vector3.up*.118f;
                 float brightness=0;
                 for(int k=first;k<streetRouteIndices.Count;k++)
                 {
@@ -959,15 +964,15 @@ public sealed class PrototypeWorld : MonoBehaviour
     {
         var start=StageRoot("Start service area",route[0],startForward);
         var finish=StageRoot("Finish parking",route[route.Count-1],finishForward);
-        StagePavement(start,"Uphill start approach",-4,4,-38,0,z=>StartElevation(z)+.08f,asphalt,true);
-        StagePavement(start,"Store parking",-4,36,-64,-38,z=>StartElevation(z)+.08f,asphalt,true);
-        StagePavement(finish,"Finish approach",-4,4,0,10,z=>FinishElevation(z)+.08f,asphalt,true);
+        StagePavement(start,"Uphill start approach",-RoadHalfWidth,RoadHalfWidth,-38,0,z=>StartElevation(z)+.08f,asphalt,true);
+        StagePavement(start,"Store parking",-RoadHalfWidth,36,-64,-38,z=>StartElevation(z)+.08f,asphalt,true);
+        StagePavement(finish,"Finish approach",-RoadHalfWidth,RoadHalfWidth,0,10,z=>FinishElevation(z)+.08f,asphalt,true);
         StagePavement(finish,"Finish parking surface",-19,19,10,44,z=>FinishElevation(z)+.08f,asphalt,true);
         // Thin non-colliding stripes at the actual gate planes.
-        StagePavement(start,"Start line",-4,4,-.38f,0,z=>StartElevation(z)+.115f,white,false);
-        StagePavement(finish,"Finish line",-4,4,0,.38f,z=>FinishElevation(z)+.115f,white,false);
+        StagePavement(start,"Start line",-RoadHalfWidth,RoadHalfWidth,-.38f,0,z=>StartElevation(z)+.115f,white,false);
+        StagePavement(finish,"Finish line",-RoadHalfWidth,RoadHalfWidth,0,.38f,z=>FinishElevation(z)+.115f,white,false);
         foreach (float side in new[] {-1f,1f})
-            StagePavement(start,"Approach edge",side<0 ? -3.84f : 3.72f,side<0 ? -3.72f : 3.84f,
+            StagePavement(start,"Approach edge",side<0 ? -EdgeOuter : EdgeInner,side<0 ? -EdgeInner : EdgeOuter,
                 -38,0,z=>StartElevation(z)+.107f,white,false);
         for (int i=0;i<6;i++)
         {
@@ -1014,9 +1019,9 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     void MakeRoad()
     {
-        Ribbon("Asphalt", -4, 4, .08f, asphalt, true, false);
-        Ribbon("Left edge", -3.84f, -3.72f, .105f, white, false, false);
-        Ribbon("Right edge", 3.72f, 3.84f, .105f, white, false, false);
+        Ribbon("Asphalt", -RoadHalfWidth, RoadHalfWidth, .08f, asphalt, true, false);
+        Ribbon("Left edge", -EdgeOuter, -EdgeInner, .105f, white, false, false);
+        Ribbon("Right edge", EdgeInner, EdgeOuter, .105f, white, false, false);
         Ribbon("Center dashes", -.055f, .055f, .11f, yellow, false, true);
         BuildShoulder(-1);
         BuildShoulder(1);
@@ -1027,7 +1032,9 @@ public sealed class PrototypeWorld : MonoBehaviour
     void BuildShoulder(float sign)
     {
         var verts = new List<Vector3>(); var tris = new List<int>();
-        float[] offsets = { 4, 5.3f, 7.5f, 10 };
+        // The closest parallel stretches are about 16 m apart. Blend into
+        // the hillside before meeting the opposite shoulder behind the rails.
+        float[] offsets = { RoadHalfWidth, RailCenter+.35f, 7.2f, 7.85f };
         for (int i = 0; i < route.Count; i++)
         {
             for (int j = 0; j < offsets.Length; j++)
@@ -1070,7 +1077,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     public float RailOffset(int i)
     {
         float endDistance=Mathf.Min(routeDistance[i],routeDistance[routeDistance.Count-1]-routeDistance[i]);
-        return 4.55f+2.15f*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,16,endDistance)));
+        // Leave space between the flared rail ends and the gantry pillars.
+        return RailCenter+1.35f*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,16,endDistance)));
     }
 
     public Vector3 RailNormal(Collider barrier, Vector3 contact, Vector3 carCenter)

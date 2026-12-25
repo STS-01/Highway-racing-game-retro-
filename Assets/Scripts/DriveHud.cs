@@ -112,7 +112,7 @@ public sealed class DriveHud : MonoBehaviour
         fraction=-a/(b-a);
         Vector3 at=Vector3.Lerp(from,to,fraction)-finish;
         Vector3 side=Vector3.Cross(Vector3.up,forward);
-        return Mathf.Abs(Vector3.Dot(at,side))<=4.5f && Mathf.Abs(at.y)<=2f;
+        return Mathf.Abs(Vector3.Dot(at,side))<=PrototypeWorld.RoadHalfWidth+.5f && Mathf.Abs(at.y)<=2f;
     }
 
     void LateUpdate()

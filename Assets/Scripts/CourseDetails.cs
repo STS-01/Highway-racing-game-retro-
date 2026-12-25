@@ -29,16 +29,17 @@ public sealed class CourseDetails : MonoBehaviour
             Vector3 side = Side(route,i), p = route[i];
             Vector3 forward = Vector3.Cross(side,Vector3.up);
             var rot = Quaternion.LookRotation(forward,Vector3.up);
+            float railOffset = world ? world.RailOffset(i) : PrototypeWorld.RailCenter;
             for (int s = -1; s <= 1; s += 2)
             {
-                Vector3 at = p + side * (s * (world ? world.RailOffset(i) : 4.55f));
+                Vector3 at = p + side * (s * railOffset);
                 Block("Rail post",at + Vector3.up*.42f,rot,new Vector3(.14f,.94f,.14f),post);
                 if (i % 18 == 0)
                     Block("Reflector",at + Vector3.up*1.04f,rot,new Vector3(.12f,.15f,.12f),bright);
             }
             if (i > 0 && i % 60 == 0)
             {
-                Vector3 at = p + side * 6.0f;
+                Vector3 at = p + side * (railOffset + 1.45f);
                 Block("Sign post",at + Vector3.up*1.1f,rot,new Vector3(.12f,2.2f,.12f),post);
                 Block("Route sign",at + Vector3.up*2.2f,rot,new Vector3(1.8f,.8f,.12f),sign);
                 Block("Reflective stripe",at + Vector3.up*2.2f - forward*.07f,rot,new Vector3(1.3f,.10f,.03f),bright);
