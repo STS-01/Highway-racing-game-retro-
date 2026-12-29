@@ -2,8 +2,8 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-// Reuse URP's render-graph compatible full-screen pass. Only the active
-// driving camera requests it, and there is no full-screen copy when idle.
+// Share one URP color copy between ink and speed blur. The HUD is drawn
+// afterwards. With ink off, skip the pass entirely at rest.
 public sealed class TougeSpeedBlurFeature : FullScreenPassRendererFeature
 {
     Material runtimeMaterial;
@@ -11,7 +11,7 @@ public sealed class TougeSpeedBlurFeature : FullScreenPassRendererFeature
     {
         injectionPoint=InjectionPoint.BeforeRenderingPostProcessing;
         fetchColorBuffer=true;
-        requirements=ScriptableRenderPassInput.None;
+        requirements=ScriptableRenderPassInput.Depth;
         passIndex=0;
         bindDepthStencilAttachment=false;
         base.Create();
@@ -21,7 +21,8 @@ public sealed class TougeSpeedBlurFeature : FullScreenPassRendererFeature
     {
         if(renderingData.cameraData.cameraType!=CameraType.Game) return;
         var camera=renderingData.cameraData.camera;
-        if(!camera || !camera.TryGetComponent<DrivingCamera>(out var driving) || driving.SpeedZoomBlur<.001f) return;
+        if(!camera || !camera.TryGetComponent<DrivingCamera>(out var driving)) return;
+        if(!driving.InkEnabled && driving.SpeedZoomBlur<.001f) return;
         if(!runtimeMaterial)
         {
             var shader=Resources.Load<Shader>("TougeSpeedBlur");
@@ -29,6 +30,7 @@ public sealed class TougeSpeedBlurFeature : FullScreenPassRendererFeature
             runtimeMaterial=CoreUtils.CreateEngineMaterial(shader);
         }
         runtimeMaterial.SetFloat("_Strength",driving.SpeedZoomBlur);
+        runtimeMaterial.SetFloat("_Ink",driving.InkEnabled ? 1 : 0);
         passMaterial=runtimeMaterial;
         base.AddRenderPasses(renderer,ref renderingData);
     }

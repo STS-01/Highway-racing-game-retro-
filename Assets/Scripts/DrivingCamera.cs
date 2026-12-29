@@ -19,6 +19,8 @@ public sealed class DrivingCamera : MonoBehaviour
     UniversalAdditionalCameraData cameraData;
     MotionBlur speedBlur;
     const string RetroFilterPref = "TOUGE.RetroFilter";
+    const string InkPref = "TOUGE.Ink";
+    public bool InkEnabled { get; private set; }
     bool retroFilterEnabled = true;
     float blurIntensity, radialBlur, cameraCutCooldown, shakeStrength, shakeClock;
     public float SpeedZoomBlur => radialBlur;
@@ -36,7 +38,24 @@ public sealed class DrivingCamera : MonoBehaviour
     void Awake()
     {
         view = GetComponent<Camera>();
+        InkEnabled=PlayerPrefs.GetInt(InkPref,1)!=0;
         BuildRetroFilter();
+    }
+
+    void Start() => ApplyInk();
+
+    void ApplyInk()
+    {
+        if (visual) visual.SetInk(InkEnabled);
+        // Keep the analog filter independently switchable. Heavy grain and
+        // low contrast would obscure the finer printed shadow pattern.
+        if (retroProfile.TryGet(out FilmGrain grain))
+            grain.intensity.Override(InkEnabled ? .23f : .43f);
+        if (retroProfile.TryGet(out ColorAdjustments grade))
+        {
+            grade.contrast.Override(InkEnabled ? -3f : -12f);
+            grade.saturation.Override(InkEnabled ? -7f : -18f);
+        }
     }
 
     // A restrained analog-camera grade. The scene is processed by URP
@@ -96,6 +115,13 @@ public sealed class DrivingCamera : MonoBehaviour
 
     void Update()
     {
+        if (Input.GetKeyDown(KeyCode.V))
+        {
+            InkEnabled=!InkEnabled;
+            ApplyInk();
+            PlayerPrefs.SetInt(InkPref,InkEnabled ? 1 : 0);
+            PlayerPrefs.Save();
+        }
         if (Input.GetKeyDown(KeyCode.F))
         {
             SetRetroFilter(!retroFilterEnabled);

@@ -78,7 +78,7 @@ public sealed partial class DriveController : MonoBehaviour
     void Start()
     {
         presentation = GetComponent<CarPresentation>();
-        SetSlipMode(true);
+        SetHandling(Handling.PassSport);
     }
 
     // Restart from the original grid, including when the player has been
@@ -140,7 +140,8 @@ public sealed partial class DriveController : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.M) && !RaceCountdownLocked)
         {
             if (Speed < .15f && (SlipMode ? slipGrounded : controller.isGrounded))
-                SetSlipMode(!SlipMode);
+                SetHandling(Mode == Handling.PassSport ? Handling.SlipAngle :
+                    Mode == Handling.SlipAngle ? Handling.TougeArcade : Handling.PassSport);
             else ModeHintUntil = Time.time + 1.6f;
         }
         if(RaceCountdownLocked)

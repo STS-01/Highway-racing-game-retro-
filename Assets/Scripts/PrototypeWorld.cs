@@ -503,9 +503,17 @@ public sealed class PrototypeWorld : MonoBehaviour
                 float broad=TileNoise(u,v,4,seed), mid=TileNoise(u,v,16,seed+1),
                     fine=TileNoise(u,v,64,seed+2), grit=TileHash(x,y,n,seed+3);
                 float pattern=Mathf.Clamp01(.30f*broad+.34f*mid+.22f*fine+.14f*grit);
-                if(kind>=2) pattern=Mathf.Clamp01(pattern*.85f+.20f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(.48f,.82f,fine)));
-                pixels[y*n+x]=Color.Lerp(lo[kind],hi[kind],pattern);
-                relief[y*n+x]=.30f*mid+.46f*fine+.24f*grit;
+                // Broad, painted clumps of ground cover and small rough
+                // facets of stone. Keep the grain below the silhouette scale.
+                float brush=TileNoise(u+v,v*3,8,seed+4);
+                float patch=kind<2 ? SmoothRange(.39f,.55f,brush*.52f+broad*.48f)
+                    : SmoothRange(.46f,.63f,.36f*brush+.64f*fine);
+                pattern=.72f*pattern+.28f*patch;
+                Color pigment=Color.Lerp(lo[kind],hi[kind],pattern);
+                if(kind<2)
+                    pigment=Color.Lerp(pigment,new Color(.075f,.18f,.18f),.38f*(1-patch));
+                pixels[y*n+x]=pigment;
+                relief[y*n+x]=.24f*mid+.36f*fine+.20f*grit+.20f*patch;
             }
             for(int y=0;y<n;y++)
             for(int x=0;x<n;x++)
@@ -513,10 +521,10 @@ public sealed class PrototypeWorld : MonoBehaviour
                 float dx=relief[y*n+(x+1)%n]-relief[y*n+(x+n-1)%n];
                 float dy=relief[((y+1)%n)*n+x]-relief[((y+n-1)%n)*n+x];
                 Vector3 q=new Vector3(-dx*.95f,-dy*.95f,1).normalized;
-                normals[y*n+x]=new Color(q.x*.5f+.5f,q.y*.5f+.5f,q.z*.5f+.5f,q.x*.5f+.5f);
+                normals[y*n+x]=EncodeNormal(q);
             }
-            color.SetPixels(pixels);color.Apply(true);
-            normal.SetPixels(normals);normal.Apply(true);
+            color.SetPixels(pixels);color.Apply(true,true);
+            normal.SetPixels(normals);normal.Apply(true,true);
             color.wrapMode=normal.wrapMode=TextureWrapMode.Repeat;
             color.anisoLevel=normal.anisoLevel=8;
             groundTextures[kind]=color; groundNormals[kind]=normal;
@@ -912,7 +920,7 @@ public sealed class PrototypeWorld : MonoBehaviour
     }
 
     void StagePavement(Transform root, string name, float x0, float x1, float z0, float z1,
-        System.Func<float,float> height, Material material, bool solid)
+        System.Func<float,float> height, Material material, bool solid, float roadOffset=0)
     {
         var vertices = new List<Vector3>(); var uv = new List<Vector2>(); var triangles = new List<int>();
         int steps = Mathf.Max(1,Mathf.CeilToInt((z1-z0)/2));
@@ -920,7 +928,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         {
             float z = Mathf.Lerp(z0,z1,(float)i/steps), y = height(z);
             vertices.Add(new Vector3(x0,y,z)); vertices.Add(new Vector3(x1,y,z));
-            uv.Add(new Vector2(x0,z)/4); uv.Add(new Vector2(x1,z)/4);
+            uv.Add(material==asphalt ? RoadUV(x0,z+roadOffset) : new Vector2(x0,z)/4);
+            uv.Add(material==asphalt ? RoadUV(x1,z+roadOffset) : new Vector2(x1,z)/4);
             if (i>0)
             {
                 int a=(i-1)*2;
@@ -930,6 +939,7 @@ public sealed class PrototypeWorld : MonoBehaviour
         var mesh = new Mesh { name=name };
         mesh.SetVertices(vertices); mesh.SetUVs(0,uv); mesh.SetTriangles(triangles,0);
         mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        if (material==asphalt) mesh.RecalculateTangents();
         var go = new GameObject(name); go.transform.SetParent(root,false);
         go.AddComponent<MeshFilter>().sharedMesh=mesh; go.AddComponent<MeshRenderer>().sharedMaterial=material;
         if (solid) go.AddComponent<MeshCollider>().sharedMesh=mesh;
@@ -966,8 +976,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         var finish=StageRoot("Finish parking",route[route.Count-1],finishForward);
         StagePavement(start,"Uphill start approach",-RoadHalfWidth,RoadHalfWidth,-38,0,z=>StartElevation(z)+.08f,asphalt,true);
         StagePavement(start,"Store parking",-RoadHalfWidth,36,-64,-38,z=>StartElevation(z)+.08f,asphalt,true);
-        StagePavement(finish,"Finish approach",-RoadHalfWidth,RoadHalfWidth,0,10,z=>FinishElevation(z)+.08f,asphalt,true);
-        StagePavement(finish,"Finish parking surface",-19,19,10,44,z=>FinishElevation(z)+.08f,asphalt,true);
+        float end=routeDistance[routeDistance.Count-1];
+        StagePavement(finish,"Finish approach",-RoadHalfWidth,RoadHalfWidth,0,10,z=>FinishElevation(z)+.08f,asphalt,true,end);
+        StagePavement(finish,"Finish parking surface",-19,19,10,44,z=>FinishElevation(z)+.08f,asphalt,true,end);
         // Thin non-colliding stripes at the actual gate planes.
         StagePavement(start,"Start line",-RoadHalfWidth,RoadHalfWidth,-.38f,0,z=>StartElevation(z)+.115f,white,false);
         StagePavement(finish,"Finish line",-RoadHalfWidth,RoadHalfWidth,0,.38f,z=>FinishElevation(z)+.115f,white,false);
@@ -1199,7 +1210,8 @@ public sealed class PrototypeWorld : MonoBehaviour
             if (i > 0) length += Vector3.Distance(route[i], route[i - 1]);
             Vector3 side = Side(i), p = route[i] + Vector3.up * height;
             vertices.Add(p + side * left); vertices.Add(p + side * right);
-            uv.Add(new Vector2(left / 4, length / 4)); uv.Add(new Vector2(right / 4, length / 4));
+            uv.Add(mat==asphalt ? RoadUV(left,length) : new Vector2(left,length)/4);
+            uv.Add(mat==asphalt ? RoadUV(right,length) : new Vector2(right,length)/4);
             if (i > 0 && (!dashed || (i / 2) % 3 == 0))
             {
                 int a = (i - 1) * 2;
@@ -1242,50 +1254,74 @@ public sealed class PrototypeWorld : MonoBehaviour
         else MeshObject(name, mesh, mat, collision);
     }
 
+    static Vector2 RoadUV(float lateral,float along) =>
+        new Vector2(.5f+lateral/(RoadHalfWidth*2),along/14f);
+
+    // URP decodes X from red times alpha on RG/AG targets. These are
+    // uncompressed RGB normals, so leave alpha at one.
+    static Color EncodeNormal(Vector3 v) =>
+        new Color(v.x*.5f+.5f,v.y*.5f+.5f,v.z*.5f+.5f,1);
+
     Material MakeAsphalt()
     {
-        const int n = 256;
+        const int n = 1024;
         var color = new Texture2D(n, n, TextureFormat.RGBA32, true);
         var normal = new Texture2D(n, n, TextureFormat.RGBA32, true, true);
-        var pixels = new Color[n * n]; var normals = new Color[n * n];
+        var pixels = new Color32[n * n];
         var h = new float[n * n];
         var rng = new System.Random(731);
         for (int y = 0; y < n; y++)
         for (int x = 0; x < n; x++)
         {
-            float grain = (float)rng.NextDouble();
-            float wave = Mathf.Sin(x * Mathf.PI * 8 / n + Mathf.Sin(y * Mathf.PI * 4 / n))
-                * Mathf.Cos(y * Mathf.PI * 6 / n);
-            h[y * n + x] = grain * .7f + wave * .3f;
-            float v = .17f + grain * .075f + wave * .018f;
-            pixels[y * n + x] = new Color(v * .88f, v * .94f, v);
+            float u=x/(float)n, v=y/(float)n;
+            float grain=TileHash(x,y,n,521), chip=TileNoise(u,v,256,38);
+            float patch=TileNoise(u,v,7,121), rough=TileNoise(u,v,42,98);
+            float aggregate=SmoothRange(.63f,.87f,chip*.7f+grain*.3f);
+            // The map spans both lanes. Four faint wheel paths follow
+            // the ribbon continuously through turns and section boundaries.
+            float offset=Mathf.Abs(u-.5f)*RoadHalfWidth*2;
+            float track=Mathf.Abs(Mathf.Abs(offset-RoadHalfWidth*.5f)-.76f);
+            float wear=1-SmoothRange(.10f,.49f,track+.14f*(patch-.5f));
+            float grit=SmoothRange(RoadHalfWidth-.72f,RoadHalfWidth,offset);
+            float value=.141f+.052f*grain+.034f*rough+.036f*patch+.087f*aggregate;
+            value+=grit*(.051f*chip+.027f)-wear*(.012f+.024f*rough);
+            pixels[y*n+x]=new Color(value*.88f+.018f*grit,value*.945f,value);
+            h[y*n+x]=(.38f*grain+.4f*chip+.22f*aggregate)*(1-.35f*wear+.3f*grit);
         }
-        // Fine cracks, wrapped across the texture edges.
-        for (int crack = 0; crack < 9; crack++)
+        // Tar seams and hairline fractures wrap at the tile edges.
+        for (int crack = 0; crack < 32; crack++)
         {
             int x = rng.Next(n), y = rng.Next(n), direction = rng.Next(4);
-            int count = rng.Next(20, 65);
+            bool repair=crack%5==0;
+            int count = repair ? rng.Next(95,215) : rng.Next(22,90);
             for (int step = 0; step < count; step++)
             {
                 x = (x + (direction == 0 ? 1 : direction == 1 ? -1 : rng.Next(-1, 2)) + n) % n;
                 y = (y + (direction == 2 ? 1 : direction == 3 ? -1 : rng.Next(-1, 2)) + n) % n;
                 int index = y * n + x;
-                pixels[index] = new Color(.065f, .07f, .075f);
-                h[index] -= .65f;
-                if (rng.NextDouble() < .12) direction = rng.Next(4);
+                pixels[index] = new Color(.075f, .08f, .095f);
+                h[index] = repair ? .69f : -.25f;
+                if (repair)
+                {
+                    int k=y*n+(x+1)%n, l=((y+1)%n)*n+x;
+                    pixels[k]=pixels[l]=new Color(.11f,.115f,.134f);
+                    h[k]=h[l]=.64f;
+                }
+                if (rng.NextDouble() < .043) direction = rng.Next(4);
             }
         }
+        color.SetPixels32(pixels); color.Apply(true,true);
         for (int y = 0; y < n; y++)
         for (int x = 0; x < n; x++)
         {
             float dx = h[y * n + ((x + 1) % n)] - h[y * n + ((x + n - 1) % n)];
             float dy = h[((y + 1) % n) * n + x] - h[((y + n - 1) % n) * n + x];
             Vector3 v = new Vector3(-dx * .35f, -dy * .35f, 1).normalized;
-            normals[y * n + x] = new Color(v.x * .5f + .5f, v.y * .5f + .5f, v.z * .5f + .5f, v.x * .5f + .5f);
+            pixels[y*n+x] = EncodeNormal(v);
         }
-        color.SetPixels(pixels); color.Apply(true);
-        normal.SetPixels(normals); normal.Apply(true);
+        normal.SetPixels32(pixels); normal.Apply(true,true);
         color.wrapMode = normal.wrapMode = TextureWrapMode.Repeat;
+        color.filterMode = normal.filterMode = FilterMode.Trilinear;
         color.anisoLevel = normal.anisoLevel = 8;
         var mat = Surface(Color.white, .34f);
         mat.SetTexture("_BaseMap", color); mat.SetTexture("_MainTex", color);

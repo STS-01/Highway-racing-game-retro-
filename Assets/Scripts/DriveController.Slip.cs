@@ -2,7 +2,9 @@ using UnityEngine;
 
 public sealed partial class DriveController
 {
-    public bool SlipMode { get; private set; }
+    public enum Handling { PassSport, SlipAngle, TougeArcade }
+    public Handling Mode { get; private set; }
+    public bool SlipMode => Mode != Handling.TougeArcade;
     public float ModeHintUntil { get; private set; }
 
     Rigidbody slipBody;
@@ -14,12 +16,12 @@ public sealed partial class DriveController
 
     // Keep the dynamic body independent of the old capsule and generated art.
     // Only one mover owns collisions. The camera always follows the same player.
-    void SetSlipMode(bool active)
+    void SetHandling(Handling mode)
     {
-        SlipMode = active;
+        Mode = mode;
         ModeHintUntil = 0;
         controller.enabled = footprint.enabled = false;
-        if (active)
+        if (SlipMode)
         {
             if (!slipBody) BuildSlipBody();
             slipBody.gameObject.SetActive(true);
@@ -192,11 +194,14 @@ public sealed partial class DriveController
     {
         // Cross center quickly when reversing the keyboard input. The body
         // still has to shed its existing angular momentum.
-        float response = steerInput*steering < 0 ? 22 : steerInput == 0 ? 12 : 8;
+        bool sport = Mode == Handling.PassSport && !reverseSelected;
+        float steerRate = sport ? Mathf.Lerp(10,5.5f,Mathf.InverseLerp(10,30,speed)) : 8;
+        float response = steerInput*steering < 0 ? 22 : steerInput == 0 ? 12 : steerRate;
         steering = Mathf.MoveTowards(steering,steerInput,dt*response);
         pedal = Mathf.MoveTowards(pedal,brakeInput,dt*9);
         // Pull quickly, then let lateral grip rebuild progressively on release.
-        handbrake = Mathf.MoveTowards(handbrake,pulling ? 1 : 0,dt*(pulling ? 19 : 2.5f));
+        float release = sport ? 3.6f : 2.5f;
+        handbrake = Mathf.MoveTowards(handbrake,pulling ? 1 : 0,dt*(pulling ? 19 : release));
         bool braking = reverseSelected ? gasInput > 0 : brakeInput > 0;
         bool driving = !braking && (reverseSelected ? brakeInput > 0 : gasInput > 0);
         power = Mathf.MoveTowards(power,driving ? 1 : 0,dt*6);
@@ -207,6 +212,10 @@ public sealed partial class DriveController
         float gas = reverseSelected ? 0 : power;
         float thrust = driving ? (reverseSelected ? 6f : Mathf.Lerp(7.2f,3f,speed/maxSpeed)*power) : 0;
         thrust *= 1-handbrake;
+        // Keep W useful for holding a bend. Full lock at speed spends some
+        // of the drive on cornering, with full acceleration as we unwind.
+        if (sport)
+            thrust *= 1-.66f*Mathf.InverseLerp(6,14,speed)*steering*steering;
 
         // Thrust acts along the nose. It loses pulling power sideways and
         // opposes momentum when the chassis has spun past perpendicular.
@@ -223,6 +232,12 @@ public sealed partial class DriveController
         if (nextSpeed < .01f)
         {
             nextYaw = arcadeTravelRate = 0;
+            return;
+        }
+
+        if (sport)
+        {
+            StepPassTurn(dt,speed,side,along,slide,speedFactor,thrust,currentYaw,out nextYaw);
             return;
         }
 
@@ -246,5 +261,33 @@ public sealed partial class DriveController
         float stabilizer = side*speedFactor*(1-lockAmount)*Mathf.Lerp(.95f,.35f,gas);
         float damping = Mathf.Lerp(10f,5.5f,slide);
         nextYaw = currentYaw + (turnInput - stabilizer - currentYaw)*(1-Mathf.Exp(-damping*dt));
+    }
+
+    // PASS SPORT keeps yaw and travel independent. All inputs are local to
+    // the car. No route tangent, desired drift angle or drift state is used.
+    void StepPassTurn(float dt,float speed,float side,float along,float slide,
+        float speedFactor,float thrust,float currentYaw,out float nextYaw)
+    {
+        float lift = 1-power;
+        float load = (.5f*lift + .5f*pedal)*(1-handbrake);
+        float bend = Mathf.InverseLerp(8,16,speed);
+        // Braking loads the turn. Even with the rear locked, the nose
+        // can still pull the path around a narrow switchback.
+        float grip = Mathf.Lerp(12.5f,3.5f,slide)*(1+.18f*load);
+        float budget = 22 + 14*slide + 4*load;
+        float lateral = Mathf.Clamp(speed*side*along*grip,-budget,budget);
+        lateral = lateral*(1-.66f*handbrake) + thrust*side;
+        arcadeTravelRate = Mathf.Clamp(lateral/Mathf.Max(speed,1),-3.5f,3.5f);
+
+        float torque = 18 + 3.5f*load + slide*(13+6*power);
+        float authority = Mathf.Min(speed/4.2f,torque/Mathf.Max(speed,1));
+        float flick = Mathf.Lerp(.72f,1.82f,bend)*handbrake*speedFactor;
+        float turn = steering*(Mathf.Min(authority,2.35f)+flick);
+        float resistance = side*speedFactor*(1-handbrake)*Mathf.Lerp(1.1f,.46f,power);
+        // A deliberate correction sheds yaw faster. Momentum still has to
+        // follow, and keeping Space down leaves room for a direction change.
+        float counter = Mathf.Clamp01(-steering*side*3)*(1-handbrake);
+        float damping = Mathf.Lerp(11,6.5f,slide) + 4*counter;
+        nextYaw = currentYaw + (turn-resistance-currentYaw)*(1-Mathf.Exp(-damping*dt));
     }
 }

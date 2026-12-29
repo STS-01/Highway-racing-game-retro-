@@ -57,12 +57,16 @@ Shader "TOUGE/ContinuousNightSky"
             {
                 float3 d=normalize(i.direction);
                 float height=saturate(d.y);
-                float3 horizon=float3(.23,.28,.39);
-                float3 zenith=float3(.035,.045,.105);
+                float3 horizon=float3(.26,.31,.44);
+                float3 zenith=float3(.026,.040,.115);
                 float3 col=lerp(horizon,zenith,pow(height,.52));
                 col=lerp(col,float3(.018,.025,.043),saturate(-d.y*3));
-                float cloud=Noise(d*7.0+float3(31,17,8))*.70+Noise(d*20.0+float3(8,3,23))*.30;
-                float veil=smoothstep(.53,.79,cloud)*smoothstep(.02,.30,d.y)*.38;
+                // Two painted cloud planes and a narrow moon-facing rim.
+                // Work in direction space so every face of the sky joins.
+                float3 p=d*float3(4.0,13.0,4.0);
+                float cloud=Noise(p+float3(31,17,8))*.72+Noise(p*2.9+float3(8,3,23))*.28;
+                float mask=smoothstep(.015,.20,d.y)*(1-smoothstep(.52,.92,d.y));
+                float veil=(.46*smoothstep(.53,.56,cloud)+.32*smoothstep(.635,.66,cloud))*mask;
                 float stars=(Stars(d,125.0,.955)*.77+Stars(d,231.0,.978)*.37)*smoothstep(.005,.10,d.y)*(1-veil*.8);
                 col+=stars*float3(.83,.90,1.0);
                 float3 moon=normalize(float3(.28,.33,.90));
@@ -70,7 +74,10 @@ Shader "TOUGE/ContinuousNightSky"
                 col+=float3(.32,.39,.56)*exp(-dist*13.0)*.32;
                 float lunar=1-smoothstep(.020,.023,dist);
                 col=lerp(col,float3(.82,.87,.97)*lerp(.80,1.0,Noise(d*420.0)),lunar);
-                col=lerp(col,float3(.12,.14,.21),veil*(1-lunar));
+                float edge=1-smoothstep(.004,.018,abs(cloud-.55));
+                float silver=mask*edge*saturate(dot(d,moon));
+                col=lerp(col,float3(.085,.115,.215),veil*(1-lunar));
+                col+=float3(.055,.065,.095)*silver*(1-lunar);
                 return half4(col*_Exposure,1);
             }
             ENDHLSL

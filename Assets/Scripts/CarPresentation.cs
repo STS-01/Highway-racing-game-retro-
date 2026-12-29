@@ -27,6 +27,7 @@ public sealed class CarPresentation : MonoBehaviour
     const float LightTrailStartSpeed = 70f/3.6f, LightTrailFullSpeed = 110f/3.6f;
     readonly RaycastHit[] groundHits = new RaycastHit[12];
     Material paint, dark, glass, metal, rubber, red, lens, brakeLens, skidMaterial;
+    Shader litShader, enamelShader;
     readonly List<Texture2D> surfaceTextures = new List<Texture2D>();
     readonly List<Mesh> wheelMeshes = new List<Mesh>();
     Material wheelBarrel, rimLip, tireMark, coilMaterial;
@@ -53,11 +54,22 @@ public sealed class CarPresentation : MonoBehaviour
         material.SetShaderPassEnabled("MotionVectors",true);
         return material;
     }
+    public void SetInk(bool enabled)
+    {
+        if (driftLightMaterial) driftLightMaterial.SetFloat("_Ink",enabled ? 1 : 0);
+        if (!paint || !glass || !enamelShader || !enamelShader.isSupported) return;
+        // All pieces share these two materials, including the hinged lids.
+        // Both shaders use the URP Lit texture and property layout.
+        paint.shader = glass.shader = enabled ? enamelShader : litShader;
+        paint.SetShaderPassEnabled("MotionVectors",true);
+        glass.SetShaderPassEnabled("MotionVectors",true);
+    }
+
     // Original procedural surface maps: lightly weathered paint, rubber
     // tread, fine metal grain and ribbed light lenses. No imported game art.
     Texture2D CarTexture(int kind)
     {
-        const int n = 128;
+        const int n = 256;
         var tex = new Texture2D(n,n,TextureFormat.RGBA32,true);
         var data = new Color[n*n]; var rng = new System.Random(281+kind*91);
         for (int y=0;y<n;y++)
@@ -67,15 +79,27 @@ public sealed class CarPresentation : MonoBehaviour
             float mottled = (.5f+.5f*Mathf.Sin(2*Mathf.PI*(u*3+.22f*Mathf.Sin(v*2*Mathf.PI))))*
                 (.5f+.5f*Mathf.Cos(v*4*Mathf.PI));
             float k;
-            if (kind == 0) k = .87f + .055f*mottled + .075f*grain;
+            if (kind == 0)
+            {
+                // Broken brush strokes over ivory paint, fine flecks in the clear coat.
+                float brush = Mathf.Repeat(34*v+u+.24f*Mathf.Sin(u*4*Mathf.PI),1);
+                k = .91f + .04f*mottled + .045f*grain;
+                if (brush<.15f && mottled<.28f) k-=.07f;
+                if (grain>.985f) k=1;
+            }
             else if (kind == 1)
             {
                 float tread = Mathf.Abs(Mathf.Repeat(u*16+Mathf.Abs(v-.5f)*5,1)-.5f);
                 float channels = Mathf.Abs(Mathf.Repeat(v*4,1)-.5f);
-                k = (tread<.09f || channels<.065f ? .36f : .82f)+.12f*grain;
+                float sipe = Mathf.Abs(Mathf.Repeat(u*48+Mathf.Abs(v-.5f)*15,1)-.5f);
+                k = (tread<.09f || channels<.065f ? .36f : sipe<.065f ? .60f : .84f)+.12f*grain;
             }
             else if (kind == 2) k = .70f+.20f*grain+.10f*Mathf.Abs(Mathf.Sin(v*64*Mathf.PI));
-            else k = .65f+.24f*Mathf.Abs(Mathf.Sin(u*18*Mathf.PI))+.11f*grain;
+            else
+            {
+                float prism = Mathf.Abs(Mathf.Sin(v*8*Mathf.PI)*Mathf.Sin(u*18*Mathf.PI));
+                k = .63f+.29f*prism+.08f*grain;
+            }
             data[y*n+x] = new Color(k,k,k,1);
         }
         tex.SetPixels(data); tex.Apply(true);
@@ -484,6 +508,8 @@ public sealed class CarPresentation : MonoBehaviour
         exterior.localScale = new Vector3(1,1,LengthScale);
         exterior.localPosition=Vector3.down*BodyDrop;
         paint=Mat(new Color(.89f,.87f,.81f),.47f); paint.SetFloat("_Metallic",.13f);
+        litShader=paint.shader;
+        enamelShader=Resources.Load<Shader>("TougeEnamel");
         dark=Mat(new Color(.025f,.032f,.04f),.28f);
         rubber=Mat(new Color(.085f,.09f,.095f),.18f);
         glass=Mat(new Color(.075f,.105f,.125f),.76f);

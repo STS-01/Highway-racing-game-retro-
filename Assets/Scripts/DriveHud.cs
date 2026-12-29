@@ -203,7 +203,8 @@ public sealed class DriveHud : MonoBehaviour
         GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
         float width=Screen.width/scale, height=Screen.height/scale;
         GUI.Box(new Rect(16,16,278,radio && radio.clip ? 198 : 162),"",panel);
-        string mode = drive.SlipMode ? "SLIP ANGLE" : "TOUGE ARCADE";
+        string mode = drive.Mode == DriveController.Handling.PassSport ? "PASS SPORT" :
+            drive.SlipMode ? "SLIP ANGLE" : "TOUGE ARCADE";
         string modeHint = Time.time < drive.ModeHintUntil ? "Stop to switch" : "M";
         GUI.Label(new Rect(30,radio && radio.clip ? 174 : 145,255,25),$"{mode}   [{modeHint}]",hint);
         GUI.Label(new Rect(30,22,250,34),$"{Mathf.CeilToInt(remaining)/60:00}:{Mathf.CeilToInt(remaining)%60:00}   TOUGE",heading);
