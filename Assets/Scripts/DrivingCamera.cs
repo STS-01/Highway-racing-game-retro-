@@ -9,6 +9,7 @@ public sealed class DrivingCamera : MonoBehaviour
     public Transform target;
     public DriveController drive;
     public CarPresentation visual;
+    public PrototypeWorld world;
     [SerializeField] float chaseDistance = 4.4f;
     [SerializeField] float chasePitch = 12f;
     [SerializeField] float followTime = .14f, yawTime = .24f;
@@ -21,6 +22,7 @@ public sealed class DrivingCamera : MonoBehaviour
     const string RetroFilterPref = "TOUGE.RetroFilter";
     const string InkPref = "TOUGE.Ink";
     public bool InkEnabled { get; private set; }
+    float strokePhase;
     bool retroFilterEnabled = true;
     float blurIntensity, radialBlur, cameraCutCooldown, shakeStrength, shakeClock;
     public float SpeedZoomBlur => radialBlur;
@@ -171,6 +173,17 @@ public sealed class DrivingCamera : MonoBehaviour
         if (!target || !view || Time.deltaTime <= 0) return;
         float dt = Mathf.Min(Time.deltaTime,.06f);
         float speed = drive ? drive.Speed : 0;
+        // One player camera feeds the same distance clock to the painted
+        // panels and asphalt. Both sets of marks stay on their surfaces.
+        float strength=0;
+        if (InkEnabled && drive && !drive.ReverseGear && !drive.RaceCountdownLocked)
+        {
+            strength=Mathf.SmoothStep(0,1,Mathf.InverseLerp(8,27,speed));
+            strength=Mathf.Max(strength,.54f*drive.DriftIntensity);
+            strokePhase=Mathf.Repeat(strokePhase+speed*dt*.095f,1);
+        }
+        Shader.SetGlobalVector("_TougeInkMotion",new Vector4(strength,strokePhase,0,0));
+        if (strength>.001f && world) world.DrawRoadInk(view,target.position);
         float chassisYaw = target.eulerAngles.y;
         if (!initialized)
         {
@@ -188,11 +201,12 @@ public sealed class DrivingCamera : MonoBehaviour
 
         float desiredYaw = chassisYaw;
         Vector3 velocity = drive ? drive.WorldVelocity : Vector3.zero;
-        if (velocity.sqrMagnitude > 16 && Vector3.Dot(velocity,target.forward)>0)
+        if (velocity.sqrMagnitude > 16 && drive && !drive.ReverseGear)
         {
             float travelYaw = Mathf.Atan2(velocity.x,velocity.z)*Mathf.Rad2Deg;
-            float slip = Mathf.Clamp(Mathf.DeltaAngle(chassisYaw,travelYaw),-40,40);
-            desiredYaw += slip * .30f;
+            float slip = Mathf.DeltaAngle(chassisYaw,travelYaw);
+            float blend = 1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(100,175,Mathf.Abs(slip)));
+            desiredYaw += Mathf.Clamp(slip,-40,40)*.30f*blend;
         }
         followYaw = Mathf.SmoothDampAngle(followYaw,desiredYaw,ref yawVelocity,yawTime,240,dt);
         Vector3 heading = Quaternion.Euler(0,followYaw,0)*Vector3.forward;
@@ -285,6 +299,7 @@ public sealed class DrivingCamera : MonoBehaviour
 
     void OnDestroy()
     {
+        Shader.SetGlobalVector("_TougeInkMotion",Vector4.zero);
         if(retroProfile)
         {
             foreach(var component in retroProfile.components) if(component) Destroy(component);

@@ -1,6 +1,6 @@
 # TOUGE | PASS SPORT
 
-The goal is to make a small correction enough to bring the car back in line on a two-lane road. Try PASS SPORT first. Press **M** while stopped on the ground outside the countdown to cycle through **SLIP ANGLE** and **TOUGE ARCADE**. The mode name appears below the speed and RPM. Restarting a run keeps your current choice. A new play session starts in PASS SPORT.
+PASS SPORT is the game's only handling model. Use small corrections to bring the car back in line on the two-lane road.
 
 ## First hairpin
 
@@ -16,6 +16,12 @@ The goal is to make a small correction enough to bring the car back in line on a
 | The car dives at the inside rail | Unwind the steering sooner. Try the same corner on grip. |
 | The car snaps into the opposite lane | End countersteer earlier. Keep Space released while catching the slide. |
 
+## Recovering a reverse entry
+
+When the tail swings past 90°, release **Space**, keep **W** down and steer against the rotation. Ease off the steering as the car lines up. At exactly 180°, steering chooses which way the car turns. Holding W without steering while sliding straight backward slows the car before it pulls forward. Save **S** for braking or selecting reverse from rest.
+
+Beyond about 55° the controller gradually changes how grip redirects momentum. Throttle keeps the rear wheels turning under power and a steering correction can turn the car even when the sideways speed is zero. The HUD shows RPM and drift angle together. Holding Space still locks the rear wheels and costs speed.
+
 ## Why this setup
 
 The route has 11 m of asphalt, two lanes and hairpins with a 9.5 m centerline radius and eased entries. At 50 km/h, following a 9.5 m circle requires about 20.3 m/s² of sideways acceleration in the game. At 60 km/h it takes about 29.2 m/s². That 10 km/h increase costs 44% more turning force. This is why reducing entry speed often helps more than increasing the steering angle.
@@ -27,7 +33,7 @@ These references describe player techniques, design goals and art production. Th
 | [SEGA, Initial D The Arcade](https://initiald.sega.jp/inidac/guide/tips/) and [Arcade Stage Zero](https://initiald.sega.jp/inid0/study/study02.html) | Braking before a tight turn, lifting on entry and carefully unwinding a small correction on exit are distinct skills. | Give a brief lift more turning authority, add more under braking and let a short opposite keypress arrest rotation. |
 | [Touge Shakai, developer description](https://store.steampowered.com/app/2113900/Touge_Shakai/) | The designers deliberately reward drifting on most rear-drive cars while aiming for believable handling. | Let a moderate slide bend the path more tightly. A shallow bend still rewards keeping grip. The player gets no flat drift speed bonus. |
 | [Tokyo Xtreme Racer DRIFT 2, tuning manual](https://www.videogamemanual.com/PS2/Tokyo%20Xtreme%20Racer-%20DRIFT%202%20%28USA%29.pdf#page=31) | Drive under acceleration and turning under deceleration can be tuned separately. | Keep straight-line power and reduce the surge from holding W at full steering lock. Unwinding returns acceleration. |
-| [JDM: Japanese Drift Master](https://store.steampowered.com/app/1153410/JDM_Japanese_Drift_Master/) | The game spans rural passes and highways, with selectable levels of driving assistance. | Keep the previous two handling choices. Tune steering buildup for keyboard taps at speed and tight turns at lower speeds. |
+| [JDM: Japanese Drift Master](https://store.steampowered.com/app/1153410/JDM_Japanese_Drift_Master/) | The game spans rural passes and highways, with selectable levels of driving assistance. | Tune steering buildup for keyboard taps at speed and tight turns at lower speeds. |
 
 ### What changed in the controller
 
@@ -36,20 +42,18 @@ These references describe player techniques, design goals and art production. Th
 - **Grip and drift** share one calculation. The solver measures the difference between the nose and travel direction. It can turn momentum more strongly as the slide develops. A correction against the slide damps yaw faster. There is no angle lock, route following or tire simulation.
 - **Power** tapers progressively with steering and speed. At full steering above about 50 km/h, 34% of the normal forward thrust is available before handbrake, angle, grade and drag. Straight-line thrust, the 120 km/h cap, reverse, road geometry and collision footprint are unchanged.
 
-### Calculated comparisons
+### Controller checks
 
-Isolated controller calculations at 0.02 s per step on level ground, starting at 50 km/h with the throttle settled. Each row describes its own inputs. Radius uses speed divided by the rate of change of travel direction. Slip is the absolute difference in degrees between heading and travel.
+These are isolated calculations at 0.02 s per step on level ground, starting at 50 km/h. The first two start on a straight with W held. For the last two, the car starts tail-first at 180° with full steering and handbrake, full power demand and 3 rad/s of angular velocity in the direction of the turn. Release the handbrake and apply opposite steering with W held.
 
-| Input | SLIP ANGLE | PASS SPORT |
-| --- | ---: | ---: |
-| Full steering and W for 0.6 s, instantaneous radius at the end | 18.3 m | 12.5 m |
-| Full steering and W for 0.8 s, holding the test speed constant to isolate turning ability | 12.5 m | 10.4 m |
-| Full steering and S for 0.8 s, same constant-speed calculation | 11.9 m | 9.3 m |
-| Hold W and full steering, tap Space from 0.40 to 0.52 s, then keep turning for 0.80 s. Peak slip | 43.6° | 33.2° |
-| Same slide followed by 0.24 s of opposite steering with W. Remaining slip | 15.0° | 1.5° |
-| Lift and steer for 0.20 s, add Space for 0.12 s, release Space and hold W with the same steering until travel turns 180°. Exit speed | 74.9 km/h | 57.0 km/h |
+| Measurement | PASS SPORT |
+| --- | ---: |
+| Full steering and W with a Space tap from 0.40 to 0.52 s, then another 0.80 s turning. Peak slip | 33.2° |
+| Same slide followed by 0.24 s of opposite steering with W. Remaining slip | 1.5° |
+| Time for the reverse entry to return within 15° of travel | 0.88 s |
+| Minimum speed during that recovery | 46.9 km/h |
 
-The last row illustrates the tradeoff. Stronger control at full steering gives up some exit speed. Straighten earlier to accelerate harder. These calculations exclude Unity contacts, camber, grade changes, camera movement and human timing. They cannot predict a clean run or the most enjoyable setting.
+These calculations exclude Unity contacts, changes in grade and player timing. A reverse entry can still run wide, especially if the front is already pointing toward the guardrail.
 
 ## Night art direction
 
@@ -57,6 +61,6 @@ The last row illustrates the tradeoff. Stronger control at full steering gives u
 
 A player can orbit the moving car at arbitrary angles, so the body and collision shape stay consistent. The shader changes the drawing through the view angle and real streetlight positions. Paired highlights travel over blue-black glass and ivory paint. Hard shadow shapes and a broken brush stroke in the existing red lamp trails emphasize rotation. The chase camera keeps the road ahead clear of added speed lines.
 
-**V** toggles the enamel, trail treatment, ink outlines and shadow dots. **F** independently toggles the analog grade. Both choices are saved. The textured surfaces and sky are part of the world in either mode. The original shaders and procedural maps use no film frames or game assets.
+**V** toggles the enamel, lamp trails' brush effect, depth outlines, shadow dots, panel strokes, asphalt marks and **ギャァァッ** tire squeal lettering. The lettering appears briefly on the outside of a drift or hard corner. The speed strokes follow the body panels and the actual road surface. **F** independently toggles the analog grade. Both preferences are saved.
 
 For a useful visual comparison, orbit under a lamp, then check the same bend in chase, bumper and hood views. Watch the rail against the forest, the edge paint under the headlights and the car's outline in the distance. The ink treatment shares the existing speed-blur pass and requires a screen copy at rest. Turning it off skips that copy when speed blur is inactive.

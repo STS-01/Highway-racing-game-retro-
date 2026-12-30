@@ -14,6 +14,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     public struct TurnCue { public int id; public float distance, angle; }
     readonly Dictionary<Vector2Int, List<int>> buckets = new Dictionary<Vector2Int, List<int>>();
     Material asphalt, soil, white, yellow, rail, pine;
+    Material roadInk;
+    readonly List<Mesh> inkSections = new List<Mesh>();
     Mesh pineMesh, firMesh, grassMesh;
     Material[] grassShades;
     sealed class ForestBatch
@@ -67,6 +69,8 @@ public sealed class PrototypeWorld : MonoBehaviour
     void Start()
     {
         asphalt = MakeAsphalt();
+        Shader inkShader=Resources.Load<Shader>("TougeRoadInk");
+        if (inkShader && inkShader.isSupported) roadInk=new Material(inkShader);
         soil = Surface(Color.white);
         soil.enableInstancing = true;
         white = Surface(new Color(.78f, .8f, .77f), .25f);
@@ -1249,9 +1253,33 @@ public sealed class PrototypeWorld : MonoBehaviour
                 segment.normals=sectionNormals;
                 segment.RecalculateTangents(); segment.RecalculateBounds();
                 MeshObject("Asphalt visual",segment,mat,false);
+                inkSections.Add(segment);
             }
         }
         else MeshObject(name, mesh, mat, collision);
+    }
+
+    // Reuse the ribbon UVs and cull distant sections before submitting.
+    // No decals in the air, extra colliders or edits to the light pools.
+    public void DrawRoadInk(Camera view,Vector3 player)
+    {
+        if (!roadInk) return;
+        var draw=new RenderParams(roadInk)
+        {
+            camera=view, receiveShadows=false,
+            shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off
+        };
+        foreach (var section in inkSections)
+        {
+            if (section.bounds.SqrDistance(player)>36*36) continue;
+            draw.worldBounds=section.bounds;
+            Graphics.RenderMesh(draw,section,0,Matrix4x4.identity);
+        }
+    }
+
+    void OnDestroy()
+    {
+        if (roadInk) Destroy(roadInk);
     }
 
     static Vector2 RoadUV(float lateral,float along) =>
@@ -1348,9 +1376,6 @@ public sealed class PrototypeWorld : MonoBehaviour
         car.transform.position = route[0] + startSide*1.8f - startForward*9
             + Vector3.up*(StartElevation(-9)+.25f);
         car.transform.rotation = Quaternion.LookRotation(startForward,Vector3.up);
-        var cc = car.AddComponent<CharacterController>();
-        cc.height = 1.35f; cc.radius = .65f; cc.center = Vector3.up * .68f;
-        cc.stepOffset = .2f; cc.slopeLimit = 55;
         var drive = car.AddComponent<DriveController>();
         var body = new GameObject("Body").transform;
         body.SetParent(car.transform, false); drive.bodyVisual = body;
@@ -1365,8 +1390,9 @@ public sealed class PrototypeWorld : MonoBehaviour
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 75; camGo.AddComponent<AudioListener>();
         var follow = camGo.AddComponent<DrivingCamera>(); follow.target = car.transform; follow.drive = drive; follow.visual = visual;
-        drive.followCamera = cam;
+        follow.world = this;
         var hud = car.AddComponent<DriveHud>(); hud.drive = drive; hud.world = this;
+        hud.view = follow;
         hud.finish = route[route.Count - 1]; hud.finishForward=finishForward;
     }
     void MakeLighting()

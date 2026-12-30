@@ -91,6 +91,56 @@ public static class RaceBannerArt
             }
             xOffset+=glyph.width+8;
         }
+        return Finish(distance,width,height,word,false);
+    }
+
+    // Hand-cut katakana for the squeal. Independent polygons are joined,
+    // so crossing brush strokes stay solid. No system font is required.
+    public static Texture2D BuildTireSqueal()
+    {
+        const int width=228*Oversample,height=372*Oversample;
+        var distance=new int[width*height];
+        for(int i=0;i<distance.Length;i++) distance[i]=10000;
+        void Stroke(int x,int y,float scale,params int[] xy)
+        {
+            var path=new Vector2[xy.Length/2];
+            Vector2 min=new Vector2(width,height),max=Vector2.zero;
+            for(int j=0;j<path.Length;j++)
+            {
+                var point=new Vector2(x+scale*xy[j*2],y+scale*xy[j*2+1])*Oversample;
+                path[j]=point;
+                min=Vector2.Min(min,point); max=Vector2.Max(max,point);
+            }
+            for(int py=(int)min.y;py<max.y;py++)
+            for(int px=(int)min.x;px<max.x;px++)
+                if(Inside(new Vector2(px+.5f,py+.5f),path)) distance[py*width+px]=0;
+        }
+        // ギ
+        Stroke(98,10,1, 9,26, 70,29, 92,27, 87,46, 38,40, 13,46);
+        Stroke(98,10,1, 1,56, 106,52, 99,77, 77,72, 30,76, 4,81);
+        Stroke(98,10,1, 31,7, 62,12, 64,86, 55,119, 52,103, 49,112, 42,65);
+        Stroke(98,10,1, 70,1, 86,5, 84,23, 77,21);
+        Stroke(98,10,1, 93,0, 111,4, 108,28, 100,25);
+        // ャ
+        Stroke(57,112,1, 0,28, 76,14, 90,27, 57,54, 64,35, 8,51);
+        Stroke(57,112,1, 14,7, 37,0, 48,79, 42,70, 41,86, 27,49);
+        // ァァ
+        void Vowel(int x,int y,float scale)
+        {
+            Stroke(x,y,scale, 1,0, 82,11, 91,23, 38,57, 55,29, 5,24);
+            Stroke(x,y,scale, 28,28, 51,33, 33,65, 8,85, 16,68, 9,72, 23,49);
+        }
+        Vowel(41,201,.78f);
+        Vowel(19,270,.54f);
+        // ッ
+        Stroke(10,321,1, 0,8, 11,5, 9,22, 4,19);
+        Stroke(10,321,1, 14,5, 25,2, 21,17, 16,19);
+        Stroke(10,321,1, 33,0, 46,5, 30,26, 6,37, 12,30, 7,31, 23,19);
+        return Finish(distance,width,height,"ギャァァッ",true);
+    }
+
+    static Texture2D Finish(int[] distance,int width,int height,string word,bool brush)
+    {
         // Two chamfer passes give a geometric ink outline, also around the
         // counters. Work at 2x so the scaled HUD edges remain antialiased.
         for(int y=0;y<height;y++)
@@ -119,7 +169,7 @@ public static class RaceBannerArt
             }
             distance[i]=d;
         }
-        int ink=5*Oversample*3, rim=7*Oversample*3;
+        int ink=(brush ? 3 : 5)*Oversample*3, rim=brush ? ink : 7*Oversample*3;
         Color32 fill=new Color32(255,255,255,255);
         Color32 dark=new Color32(0,0,0,255), outer=new Color32(255,255,255,255);
         Color32 shadow=new Color32(0,0,0,190), clear=new Color32(0,0,0,0);
@@ -128,17 +178,21 @@ public static class RaceBannerArt
         for(int x=0;x<width;x++)
         {
             int d=distance[y*width+x];
+            // Repeatable dry-brush chips at the silhouette and inside the ink.
+            int grain=brush ? unchecked((x*73856093 ^ y*19349663 ^ (x/3+y/5)*83492791)&255) : 0;
+            if(brush && d<8 && grain>195) d=0;
             Color32 color=clear;
             int sx=x-4*Oversample,sy=y-5*Oversample;
             if(sx>=0 && sy>=0 && distance[sy*width+sx]<=rim) color=shadow;
             if(d<=rim) color=outer;
             if(d<=ink) color=dark;
             if(d==0) color=fill;
+            if(brush && d==0 && grain>248) color=dark;
             pixels[(height-1-y)*width+x]=color;
         }
-        var texture=new Texture2D(width,height,TextureFormat.RGBA32,false);
+        var texture=new Texture2D(width,height,TextureFormat.RGBA32,brush);
         texture.name="Manga race banner "+word;
-        texture.SetPixels32(pixels);texture.Apply(false,true);
+        texture.SetPixels32(pixels);texture.Apply(brush,true);
         texture.filterMode=FilterMode.Bilinear; texture.wrapMode=TextureWrapMode.Clamp;
         return texture;
     }

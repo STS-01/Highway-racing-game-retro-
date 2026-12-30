@@ -624,7 +624,8 @@ public sealed class CarPresentation : MonoBehaviour
     void UpdateDriftLightTrails()
     {
         if(!driftLightMaterial) return;
-        bool forward=drive && !drive.ReverseGear && Vector3.Dot(drive.WorldVelocity,transform.forward)>0;
+        bool forward=drive && !drive.ReverseGear &&
+            (drive.IsDrifting || Vector3.Dot(drive.WorldVelocity,transform.forward)>0);
         bool visible=forward && !bumperView;
         bool drift=visible && drive.IsDrifting;
         // Smoothly grow the glow rather than switching on at one speed.
@@ -773,16 +774,18 @@ public sealed class CarPresentation : MonoBehaviour
         float forward=Vector3.Dot(drive.WorldVelocity,transform.forward);
         for (int i=0;i<4;i++)
         {
-            float rollingSpeed = i < 2 ? forward : forward * (1 + drive.RearWheelSpin) * (1-drive.Handbrake);
+            float rollingSpeed = i < 2 ? forward : drive.RearTreadSpeed;
             wheels[i].Rotate(rollingSpeed/TireRadius*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
-        float slide=drive.Speed>2.5f ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
+        float slide=drive.Grounded && drive.Speed>2.5f
+            ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
         slide=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.13f,1,slide));
+        float burn=drive.Wheelspin*Mathf.InverseLerp(55,95,Mathf.Abs(drive.DriftAngle));
         foreach(var ps in smoke)
         {
             if(!ps) continue;
             var e=ps.emission;
-            e.rateOverTime=slide*(28+22*slide);
+            e.rateOverTime=slide*(28+22*slide+18*burn);
             // Fill gaps in the plume as the tires move faster, rather than
             // spacing isolated particles farther apart at highway speed.
             e.rateOverDistance=slide*1.7f;
@@ -797,10 +800,12 @@ public sealed class CarPresentation : MonoBehaviour
         if (!body || !drive) return;
         float gripAngle=drive.Steering*Mathf.Lerp(48,24,Mathf.Clamp01(drive.Speed/30));
         float slideBlend=!drive.ReverseGear && drive.Speed>2.5f
-            ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(.04f,.55f,drive.ArcadeDrift)) : 0;
+            ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(.04f,.55f,drive.DriftIntensity)) : 0;
         Vector3 localTravel=body.InverseTransformDirection(drive.WorldVelocity);
+        // Fade through center instead of flipping the front axle from lock
+        // to lock when the signed travel angle wraps through 180 degrees.
         float slip=localTravel.sqrMagnitude>.01f
-            ? Mathf.Atan2(localTravel.x,localTravel.z)*Mathf.Rad2Deg : 0;
+            ? Mathf.Atan2(localTravel.x,Mathf.Max(.35f*drive.Speed,localTravel.z))*Mathf.Rad2Deg : 0;
         float maxCountersteer=Mathf.Lerp(43,34,Mathf.InverseLerp(5,30,drive.Speed));
         float driftAngle=Mathf.Clamp(slip*.96f,-maxCountersteer,maxCountersteer);
         float target=Mathf.Lerp(gripAngle,driftAngle,slideBlend);

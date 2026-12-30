@@ -28,6 +28,7 @@ Shader "TOUGE/Night Enamel"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "TougeBrush.hlsl"
 
             struct Attributes
             {
@@ -42,6 +43,7 @@ Shader "TOUGE/Night Enamel"
                 half3 normalWS : TEXCOORD1;
                 float2 uv : TEXCOORD2;
                 half fog : TEXCOORD3;
+                float4 panel : TEXCOORD4;
             };
             Varyings Vert(Attributes v)
             {
@@ -51,6 +53,7 @@ Shader "TOUGE/Night Enamel"
                 o.normalWS=TransformObjectToWorldNormal(v.normalOS);
                 o.uv=TRANSFORM_TEX(v.uv,_BaseMap);
                 o.fog=ComputeFogFactor(o.positionCS.z);
+                o.panel=float4(v.positionOS,abs(v.normalOS.x));
                 return o;
             }
 
@@ -101,6 +104,20 @@ Shader "TOUGE/Night Enamel"
                 float rim=1-smoothstep(.09,.24,saturate(dot(eye,n)));
                 float reflected=smoothstep(.08,.15,r.y)*(.035+.12*polish);
                 color+=half3(.55,.79,1.0)*(reflected+sweep*(.21+.32*polish)+rim*.18);
+                // In panel space the brush travels from the nose to the
+                // hatch. Thin slashes follow the sides and roof at every
+                // orbit angle, including the hood camera.
+                if (_TougeInkMotion.x>.001)
+                {
+                    float3 p=i.panel.xyz;
+                    float phase=_TougeInkMotion.y;
+                    float2 roof=BrushStrokes(float2((p.x+.025*p.z)*19,(p.z+.72*p.y)*1.32+phase));
+                    float2 flank=BrushStrokes(float2((p.y-.045*p.z)*24,p.z*1.08+phase));
+                    float2 stroke=lerp(roof,flank,smoothstep(.48,.76,i.panel.w));
+                    float amountInk=stroke.x*_TougeInkMotion.x;
+                    color=lerp(color,half3(.009,.014,.033),amountInk*.76);
+                    color+=half3(.53,.67,.81)*_TougeInkMotion.x*(stroke.y*.34+stroke.x*polish*.24);
+                }
                 return half4(MixFog(color,i.fog),1);
             }
             ENDHLSL
