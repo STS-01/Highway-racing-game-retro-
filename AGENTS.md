@@ -15,9 +15,9 @@
 Original single-car night-time mountain touge arcade, with a compact 1980s Japanese hatchback silhouette, pop-up headlights, a forest road, tight hairpins, and a 1990s analog photographic look. The developer references Initial D arcade for the broad handling/turn-warning concepts, Deadline Delivery (GOOD1 Studios) for animated drift and body motion, FUMES for retro surface character, and art of rally for stylized lighting. Use only high-level inspiration and original implementations/art; do not copy proprietary assets, track layouts, UI, or game code.
 
 - Low-poly shapes with textured materials and stylized night lighting. V toggles the manga treatment on paint, glass, lamp trails, the scene, speed strokes and Japanese tire squeal lettering. F independently toggles the analog grade. Both start enabled and remember the player's preference. No rain, racing-line overlay, or weather/road-condition HUD text.
-- Start area uphill with convenience store and parking behind the grid; finish parking area. Dense roadside forest, varied trees, grass and mountain terrain. Seamless starry sky and streetlights visible at a distance.
+- The 5 km route has 26 hairpins, including six linked pairs, on 11 m of asphalt. Keep the uphill start, store and parking behind the grid, and the finish lot. Check the graded parking areas for overlap with nearby switchbacks. Dense roadside forest, varied trees, grass and mountain terrain. Seamless starry sky and streetlights visible at a distance.
 - Car: shorter body (not narrower), lowered and compact, separate wheel arches, opaque dark inner wheel wells, wider detailed tires/rims, visible coilovers, body-aligned wheel visuals that retain suspension movement. Flush headlight lids when closed; entire pop-up assembly moves together, with restrained opening height and broad forward light rather than a bright patch directly underneath. Brake lights respond to braking. Red tail-light trails fade in at high speed and during drifts.
-- Avoid excessive visual clutter or air streaks (removed). Retain smooth skid marks following wheel contact, billowing smoke, subtle speed-related shake/FOV and motion blur. Terrain and world signs must respect occlusion.
+- Avoid excessive visual clutter or air streaks (removed). Retain smooth skid marks following wheel contact, billowing smoke, subtle speed-related shake/FOV and motion blur. Japanese squeal lettering forms in the rear-tire smoke and dissipates in world space. Keep it off the HUD. Terrain and world signs must respect occlusion.
 
 ## Current controls and race rules
 
@@ -47,7 +47,7 @@ PASS SPORT is the only handling model. The comparison modes and M key have been 
 | `Assets/Scripts/PrototypeWorld.cs` | Runtime world bootstrap, route/terrain/forest/grass, road/rails, stage areas, turn cue data, streetlights and car spawn |
 | `Assets/Scripts/CourseDetails.cs` | Additional course details/props |
 | `Assets/Scripts/DriveHud.cs` | HUD, turn warnings, race phase/timing, finish gate, optional radio |
-| `Assets/Scripts/RaceBannerArt.cs` | Original generated countdown and race banner artwork |
+| `Assets/Scripts/RaceBannerArt.cs` | Original generated countdown and race banner artwork, katakana stroke samples for smoke |
 | `Assets/Scripts/WorldSignText.cs` | Depth-tested world signs |
 | `Assets/Scripts/TougeWeather.cs` | Night environment/weather-related code; rain is not an active player feature |
 | `Assets/Scripts/TougeSpeedBlurFeature.cs` | URP depth outlines, screen tones and speed-dependent screen blur |

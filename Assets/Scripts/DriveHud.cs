@@ -4,7 +4,6 @@ using UnityEngine;
 public sealed class DriveHud : MonoBehaviour
 {
     public DriveController drive;
-    public DrivingCamera view;
     public PrototypeWorld world;
     public Vector3 finish, finishForward;
     const float RaceSeconds=360f, CountdownSeconds=3f;
@@ -22,10 +21,6 @@ public sealed class DriveHud : MonoBehaviour
     readonly Texture2D[] turnIcons=new Texture2D[6];
     GUIStyle label, heading, panel, hint;
     readonly Texture2D[] raceBanners=new Texture2D[6];
-    Texture2D tireSqueal;
-    float squealAt=-10, quietTime;
-    int cornerSide;
-    bool squealLeft;
     void Start()
     {
         gridPosition=transform.position; gridRotation=transform.rotation;
@@ -37,7 +32,6 @@ public sealed class DriveHud : MonoBehaviour
         raceBanners[3]=RaceBannerArt.Build("START");
         raceBanners[4]=RaceBannerArt.Build("FINISH");
         raceBanners[5]=RaceBannerArt.Build("RETIRE");
-        tireSqueal=RaceBannerArt.BuildTireSqueal();
     }
     void ToggleRadio()
     {
@@ -53,7 +47,6 @@ public sealed class DriveHud : MonoBehaviour
         remaining=RaceSeconds;
         countdownEndsAt=Time.time+CountdownSeconds;
         bannerUntil=0;
-        squealAt=-10; quietTime=0; cornerSide=0;
         previousRacePosition=transform.position;
         routeHint=-1; warnedTurn=-1; cueUntil=0;
         firstWarning=reminderWarning=cueAvailable=false;
@@ -124,7 +117,6 @@ public sealed class DriveHud : MonoBehaviour
 
     void LateUpdate()
     {
-        UpdateSqueal();
         if(phase!=RacePhase.Running) return;
         Vector3 now=transform.position;
         bool crossed=CrossedFinish(previousRacePosition,now,out float fraction);
@@ -139,53 +131,6 @@ public sealed class DriveHud : MonoBehaviour
         {
             remaining=0; phase=RacePhase.Retired; bannerUntil=Time.time+4f;
         }
-    }
-
-    void UpdateSqueal()
-    {
-        if (!drive || !view || !view.InkEnabled || drive.RaceCountdownLocked ||
-            phase==RacePhase.Finished || phase==RacePhase.Retired || Time.time<bannerUntil)
-        {
-            squealAt=-10; cornerSide=0;
-            return;
-        }
-        // A short accent for a slide or a committed grip turn. Measure the
-        // bend of the path so tapping steering on a straight won't flash it.
-        float lateral=Mathf.Abs(drive.TravelTurnRate)*drive.Speed;
-        bool hardTurn=drive.Speed>7 && lateral>9 && Mathf.Abs(drive.Steering)>.48f;
-        bool corner=drive.Grounded && !drive.ReverseGear && (drive.IsDrifting || hardTurn);
-        if (!corner)
-        {
-            quietTime+=Time.deltaTime;
-            if (quietTime>.24f) cornerSide=0;
-            return;
-        }
-        quietTime=0;
-        int side=drive.TravelTurnRate>=0 ? 1 : -1;
-        if (side==cornerSide || Time.time-squealAt<.92f) return;
-        // A drift transfer gets another accent. Passing through 180° alone
-        // shouldn't cause a second burst from the signed angle wrapping.
-        if (cornerSide!=0 && (Mathf.Abs(drive.DriftAngle)>85 || Mathf.Abs(drive.TravelTurnRate)<.45f)) return;
-        cornerSide=side;
-        squealLeft=side>0;
-        squealAt=Time.time;
-    }
-
-    void DrawSqueal(float width,float height)
-    {
-        float t=Time.time-squealAt;
-        if (!tireSqueal || t<0 || t>.76f || Time.time<bannerUntil) return;
-        float punch=Mathf.SmoothStep(.68f,1.07f,Mathf.Clamp01(t/.105f));
-        float settle=.07f*Mathf.SmoothStep(0,1,Mathf.InverseLerp(.105f,.22f,t));
-        float h=height*.33f*(punch-settle);
-        float w=h*tireSqueal.width/tireSqueal.height;
-        // Place it outside the bend without mirroring the characters.
-        float x=squealLeft ? width*.135f : width*.855f;
-        float y=height*(squealLeft ? .51f : .36f)-t*26;
-        Color old=GUI.color;
-        GUI.color=new Color(1,1,1,Mathf.Clamp01(t/.045f)*(1-Mathf.InverseLerp(.48f,.76f,t)));
-        GUI.DrawTexture(new Rect(x-w*.5f,y-h*.5f,w,h),tireSqueal);
-        GUI.color=old;
     }
 
     void DrawRaceBanner(float width,float height)
@@ -293,13 +238,11 @@ public sealed class DriveHud : MonoBehaviour
         }
         GUI.Box(new Rect(16,height-38,650,26),"",panel);
         GUI.Label(new Rect(25,height-36,640,23),"WASD Drive   Space Handbrake   C Camera   H Lights   F Filter   V Ink   RMB Orbit",hint);
-        DrawSqueal(width,height);
         DrawRaceBanner(width,height);
         GUI.matrix=old;
     }
     void OnDestroy()
     {
-        if(tireSqueal) Destroy(tireSqueal);
         foreach(var tex in turnIcons) if(tex) Destroy(tex);
         foreach(var tex in raceBanners) if(tex) Destroy(tex);
     }

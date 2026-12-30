@@ -91,29 +91,20 @@ public static class RaceBannerArt
             }
             xOffset+=glyph.width+8;
         }
-        return Finish(distance,width,height,word,false);
+        return Finish(distance,width,height,word);
     }
 
-    // Hand-cut katakana for the squeal. Independent polygons are joined,
-    // so crossing brush strokes stay solid. No system font is required.
-    public static Texture2D BuildTireSqueal()
+    // Sample the original ギャァァッ strokes once. Each point is one puff
+    // in the plume, in units of the full lettering height above the tire.
+    public static Vector2[] BuildSquealPuffs()
     {
-        const int width=228*Oversample,height=372*Oversample;
-        var distance=new int[width*height];
-        for(int i=0;i<distance.Length;i++) distance[i]=10000;
+        var strokes=new List<Vector2[]>();
         void Stroke(int x,int y,float scale,params int[] xy)
         {
             var path=new Vector2[xy.Length/2];
-            Vector2 min=new Vector2(width,height),max=Vector2.zero;
             for(int j=0;j<path.Length;j++)
-            {
-                var point=new Vector2(x+scale*xy[j*2],y+scale*xy[j*2+1])*Oversample;
-                path[j]=point;
-                min=Vector2.Min(min,point); max=Vector2.Max(max,point);
-            }
-            for(int py=(int)min.y;py<max.y;py++)
-            for(int px=(int)min.x;px<max.x;px++)
-                if(Inside(new Vector2(px+.5f,py+.5f),path)) distance[py*width+px]=0;
+                path[j]=new Vector2(x+scale*xy[j*2],y+scale*xy[j*2+1]);
+            strokes.Add(path);
         }
         // ギ
         Stroke(98,10,1, 9,26, 70,29, 92,27, 87,46, 38,40, 13,46);
@@ -136,10 +127,25 @@ public static class RaceBannerArt
         Stroke(10,321,1, 0,8, 11,5, 9,22, 4,19);
         Stroke(10,321,1, 14,5, 25,2, 21,17, 16,19);
         Stroke(10,321,1, 33,0, 46,5, 30,26, 6,37, 12,30, 7,31, 23,19);
-        return Finish(distance,width,height,"ギャァァッ",true);
+
+        const int width=228, height=372, step=4;
+        var puffs=new List<Vector2>();
+        var random=new System.Random(881);
+        for(int y=step/2;y<height;y+=step)
+        for(int x=step/2;x<width;x+=step)
+        {
+            var point=new Vector2(x+(float)random.NextDouble()*2-1,y+(float)random.NextDouble()*2-1);
+            foreach(var path in strokes)
+            {
+                if(!Inside(point,path)) continue;
+                puffs.Add(new Vector2((point.x-width*.5f)/height,1-point.y/height));
+                break; // Crossing strokes share the same smoke.
+            }
+        }
+        return puffs.ToArray();
     }
 
-    static Texture2D Finish(int[] distance,int width,int height,string word,bool brush)
+    static Texture2D Finish(int[] distance,int width,int height,string word)
     {
         // Two chamfer passes give a geometric ink outline, also around the
         // counters. Work at 2x so the scaled HUD edges remain antialiased.
@@ -169,7 +175,7 @@ public static class RaceBannerArt
             }
             distance[i]=d;
         }
-        int ink=(brush ? 3 : 5)*Oversample*3, rim=brush ? ink : 7*Oversample*3;
+        int ink=5*Oversample*3, rim=7*Oversample*3;
         Color32 fill=new Color32(255,255,255,255);
         Color32 dark=new Color32(0,0,0,255), outer=new Color32(255,255,255,255);
         Color32 shadow=new Color32(0,0,0,190), clear=new Color32(0,0,0,0);
@@ -178,21 +184,17 @@ public static class RaceBannerArt
         for(int x=0;x<width;x++)
         {
             int d=distance[y*width+x];
-            // Repeatable dry-brush chips at the silhouette and inside the ink.
-            int grain=brush ? unchecked((x*73856093 ^ y*19349663 ^ (x/3+y/5)*83492791)&255) : 0;
-            if(brush && d<8 && grain>195) d=0;
             Color32 color=clear;
             int sx=x-4*Oversample,sy=y-5*Oversample;
             if(sx>=0 && sy>=0 && distance[sy*width+sx]<=rim) color=shadow;
             if(d<=rim) color=outer;
             if(d<=ink) color=dark;
             if(d==0) color=fill;
-            if(brush && d==0 && grain>248) color=dark;
             pixels[(height-1-y)*width+x]=color;
         }
-        var texture=new Texture2D(width,height,TextureFormat.RGBA32,brush);
+        var texture=new Texture2D(width,height,TextureFormat.RGBA32,false);
         texture.name="Manga race banner "+word;
-        texture.SetPixels32(pixels);texture.Apply(brush,true);
+        texture.SetPixels32(pixels);texture.Apply(false,true);
         texture.filterMode=FilterMode.Bilinear; texture.wrapMode=TextureWrapMode.Clamp;
         return texture;
     }

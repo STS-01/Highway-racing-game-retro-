@@ -13,7 +13,7 @@ public sealed partial class DriveController : MonoBehaviour
     public float Wheelspin { get; private set; }
     public float DriftIntensity { get; private set; }
     public bool Grounded => grounded;
-    public float TravelTurnRate => travelRate;
+    public Vector3 GroundNormal => groundNormal;
     public Transform bodyVisual;
     public float Steering => steering;
     public Vector3 WorldVelocity => velocity;
@@ -60,6 +60,7 @@ public sealed partial class DriveController : MonoBehaviour
 
     public void PrepareRaceStart(Vector3 position, Quaternion rotation)
     {
+        if (presentation) presentation.ClearSmoke();
         RaceCountdownLocked = true;
         transform.SetPositionAndRotation(position,rotation);
         chassis.position = position;

@@ -24,7 +24,9 @@ Beyond about 55° the controller gradually changes how grip redirects momentum. 
 
 ## Why this setup
 
-The route has 11 m of asphalt, two lanes and hairpins with a 9.5 m centerline radius and eased entries. At 50 km/h, following a 9.5 m circle requires about 20.3 m/s² of sideways acceleration in the game. At 60 km/h it takes about 29.2 m/s². That 10 km/h increase costs 44% more turning force. This is why reducing entry speed often helps more than increasing the steering angle.
+The 5 km route has two lanes on 11 m of asphalt and 26 hairpins with eased entries. Six pairs have just 14 m between turns. Start unwinding the steering as you exit the first turn so you have time to change direction. The other gaps between hairpins range from 103 to 253 m.
+
+The tightest bends have an 8.75 m centerline radius. At 50 km/h, following that radius requires about 22.0 m/s² of sideways acceleration in the game. At 60 km/h it takes about 31.7 m/s². That 10 km/h increase costs 44% more turning force. This is why reducing entry speed often helps more than increasing the steering angle.
 
 These references describe player techniques, design goals and art production. The equations and tuning values below are original to TOUGE.
 
@@ -61,6 +63,6 @@ These calculations exclude Unity contacts, changes in grade and player timing. A
 
 A player can orbit the moving car at arbitrary angles, so the body and collision shape stay consistent. The shader changes the drawing through the view angle and real streetlight positions. Paired highlights travel over blue-black glass and ivory paint. Hard shadow shapes and a broken brush stroke in the existing red lamp trails emphasize rotation. The chase camera keeps the road ahead clear of added speed lines.
 
-**V** toggles the enamel, lamp trails' brush effect, depth outlines, shadow dots, panel strokes, asphalt marks and **ギャァァッ** tire squeal lettering. The lettering appears briefly on the outside of a drift or hard corner. The speed strokes follow the body panels and the actual road surface. **F** independently toggles the analog grade. Both preferences are saved.
+**V** toggles the enamel, lamp trails' brush effect, depth outlines, shadow dots, panel strokes, asphalt marks and **ギャァァッ** tire squeal lettering. The lettering forms in the smoke of a skidding rear tire, then rises, spreads and fades behind the car. It is easiest to see in chase view. Ordinary tire smoke remains visible with V off. The speed strokes follow the body panels and the actual road surface. **F** independently toggles the analog grade. Both preferences are saved.
 
 For a useful visual comparison, orbit under a lamp, then check the same bend in chase, bumper and hood views. Watch the rail against the forest, the edge paint under the headlights and the car's outline in the distance. The ink treatment shares the existing speed-blur pass and requires a screen copy at rest. Turning it off skips that copy when speed blur is inactive.

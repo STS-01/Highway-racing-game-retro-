@@ -98,44 +98,41 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     void MakeRoute()
     {
-        // Compact switchbacks keep the road moving across the mountain.
-        float[,] radii = { {15,18,13,16}, {16,14,17,15} };
-        float[,] traverses = { {420,520,390,620,1200}, {550,370,610,440,1300} };
-        const float shortRadius = 9.5f, connector = 18f, ramp = .12f;
-        float straightTotal = 0, turnTotal = 0;
-        for (int cluster = 0; cluster < 2; cluster++)
-        for (int row = 0; row < 5; row++)
+        // Approach length and centerline radius in metres. Six linked
+        // pairs keep a short straight to unwind before changing direction.
+        // The inside radius must clear the 7.85 m outer shoulder.
+        const float tight = 8.75f, link = 14f;
+        var bends = new (float approach, float radius)[]
         {
-            straightTotal += traverses[cluster,row];
-            if (row < 4) turnTotal += Mathf.PI*radii[cluster,row]/(1-ramp);
-            if (row == 1 || row == 3 || row == 4)
-                turnTotal += 2*Mathf.PI*shortRadius/(1-ramp) + connector;
-        }
-        float scale = (5000-turnTotal)/straightTotal;
+            (238,13.5f), (143,tight), (link,tight), (168,16),
+            (226,11.5f), (160,tight), (link,tight), (198,14),
+            (196,12), (179,tight), (link,tight),
+            (238,12), (253,13), (213,14),
+            (103,tight), (link,tight), (123,12.5f),
+            (188,11.5f), (175,15), (118,tight), (link,tight),
+            (143,13.5f), (193,11.5f), (154,tight), (link,tight), (210,11.5f)
+        };
         float distance = 0;
         Vector3 pos = Vector3.zero;
         route.Add(pos);
         int segment = 0;
-        for (int cluster = 0; cluster < 2; cluster++)
-        for (int row = 0; row < 5; row++)
+        float heading = 0;
+        for (int i = 0; i < bends.Length; i++)
         {
-            float heading = row%2 == 0 ? 0 : Mathf.PI;
-            float sign = row%2 == 0 ? 1 : -1;
-            float length = traverses[cluster,row]*scale;
-            if (row == 1 || row == 3 || row == 4)
+            var bend = bends[i];
+            if (bend.approach == link)
             {
-                AppendStraight(length*.45f,heading,segment++,ref pos,ref distance);
-                AppendTurn(shortRadius,heading,sign,ref pos,ref distance);
-                float reverseHeading = heading + sign*Mathf.PI;
-                int count = Mathf.CeilToInt(connector/2);
+                int count = Mathf.CeilToInt(link/2);
                 for (int j = 0; j < count; j++)
-                    AppendRoute(ref pos,ref distance,reverseHeading,connector/count);
-                AppendTurn(shortRadius,reverseHeading,-sign,ref pos,ref distance);
-                AppendStraight(length*.55f,heading,segment++,ref pos,ref distance);
+                    AppendRoute(ref pos,ref distance,heading,link/count);
             }
-            else AppendStraight(length,heading,segment++,ref pos,ref distance);
-            if (row < 4) AppendTurn(radii[cluster,row],heading,sign,ref pos,ref distance);
+            else AppendStraight(bend.approach,heading,segment++,ref pos,ref distance);
+            float sign = i%2 == 0 ? 1 : -1;
+            AppendTurn(bend.radius,heading,sign,ref pos,ref distance);
+            heading += sign*Mathf.PI;
         }
+        // The finish lot's graded pad must extend past the last switchback.
+        AppendStraight(5000f-distance,heading,segment,ref pos,ref distance);
         startForward = FlatDirection(route[1]-route[0]);
         startSide = Vector3.Cross(Vector3.up,startForward);
         int last = route.Count-1;
@@ -150,21 +147,18 @@ public sealed class PrototypeWorld : MonoBehaviour
     void AppendStraight(float length, float heading, int segment, ref Vector3 pos, ref float distance)
     {
         int count = Mathf.CeilToInt(length/4);
-        float step = length/count, sum = 0, weights = 0;
+        float step = length/count, previous = 0;
+        // Bound the lateral offset itself. Integrating a heading wave
+        // could swing adjacent runs into each other on a narrow switchback.
         for (int j = 0; j < count; j++)
         {
-            float along = (j+.5f)*step;
-            float envelope = SmoothRange(0,20,along)*SmoothRange(0,20,length-along);
-            sum += Mathf.Sin(RouteWave(along,segment,envelope)); weights += envelope;
-        }
-        float mean = sum/Mathf.Max(weights,1);
-        for (int j = 0; j < count; j++)
-        {
-            float along = (j+.5f)*step;
-            float envelope = SmoothRange(0,20,along)*SmoothRange(0,20,length-along);
-            float wave = RouteWave(along,segment,envelope);
-            float angle = heading + Mathf.Asin(Mathf.Clamp(Mathf.Sin(wave)-mean*envelope,-.95f,.95f));
+            float along = (j+1)*step;
+            float envelope = SmoothRange(0,48,along)*SmoothRange(0,48,length-along);
+            float offset = envelope*(2.55f*Mathf.Sin(along/(16+2*Mathf.Sin(segment))+segment)
+                + .48f*Mathf.Sin(along/9.5f+segment*.7f));
+            float angle = heading + Mathf.Asin(Mathf.Clamp((offset-previous)/step,-1,1));
             AppendRoute(ref pos,ref distance,angle,step);
+            previous = offset;
         }
     }
 
@@ -185,8 +179,6 @@ public sealed class PrototypeWorld : MonoBehaviour
 
     Bounds routeBounds;
     static float SmoothRange(float a, float b, float x) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,x));
-    static float RouteWave(float along, int segment, float envelope) => envelope *
-        (.22f*Mathf.Sin(along/(21+3*Mathf.Sin(segment))+segment) + .07f*Mathf.Sin(along/11+segment*.7f));
     void AppendRoute(ref Vector3 pos, ref float distance, float angle, float step)
     {
         float s = distance + step*.5f;
@@ -1391,8 +1383,8 @@ public sealed class PrototypeWorld : MonoBehaviour
         var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 75; camGo.AddComponent<AudioListener>();
         var follow = camGo.AddComponent<DrivingCamera>(); follow.target = car.transform; follow.drive = drive; follow.visual = visual;
         follow.world = this;
+        visual.smokeCamera = cam.transform;
         var hud = car.AddComponent<DriveHud>(); hud.drive = drive; hud.world = this;
-        hud.view = follow;
         hud.finish = route[route.Count - 1]; hud.finishForward=finishForward;
     }
     void MakeLighting()

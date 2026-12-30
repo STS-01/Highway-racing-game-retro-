@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 public sealed class CarPresentation : MonoBehaviour
 {
     public DriveController drive;
+    public Transform smokeCamera;
     public const float LengthScale = .92f;
     public const float VisualAxleHalf = 1.10f * LengthScale;
     public const float TireRadius = .31f; // smaller tire, same width
@@ -19,6 +20,12 @@ public sealed class CarPresentation : MonoBehaviour
     readonly Light[] lamps = new Light[2];
     readonly Transform[] popupInternals = new Transform[2];
     readonly ParticleSystem[] smoke = new ParticleSystem[2];
+    ParticleSystem squealSmoke;
+    Vector2[] squealShape;
+    ParticleSystem.Particle[] squealBuffer;
+    readonly System.Random smokeRandom = new System.Random(451);
+    bool inkEnabled;
+    float plumeVolume, nextSqueal;
     readonly Trail[] trails = new Trail[2];
     readonly TrailRenderer[] driftLightTrails = new TrailRenderer[2];
     Material driftLightMaterial;
@@ -56,6 +63,8 @@ public sealed class CarPresentation : MonoBehaviour
     }
     public void SetInk(bool enabled)
     {
+        inkEnabled=enabled;
+        if (!enabled && squealSmoke) squealSmoke.Clear();
         if (driftLightMaterial) driftLightMaterial.SetFloat("_Ink",enabled ? 1 : 0);
         if (!paint || !glass || !enamelShader || !enamelShader.isSupported) return;
         // All pieces share these two materials, including the hinged lids.
@@ -585,6 +594,10 @@ public sealed class CarPresentation : MonoBehaviour
             lamps[i].innerSpotAngle=36; lamps[i].intensity=110; lamps[i].shadows=LightShadows.Soft;
         }
         for (int i=0;i<2;i++) { smoke[i]=MakeSmoke(i==0 ? -.75f : .75f); trails[i]=MakeTrail(); }
+        squealShape=RaceBannerArt.BuildSquealPuffs();
+        // At most four overlapping plumes (2.1 s lifetime, 0.7 s cooldown).
+        squealBuffer=new ParticleSystem.Particle[squealShape.Length*4];
+        squealSmoke=MakeSmoke(0,true);
         BuildContactShadow();
         BuildDriftLightTrails();
     }
@@ -685,14 +698,15 @@ public sealed class CarPresentation : MonoBehaviour
         contactShadow.SetPositionAndRotation(best.point+best.normal*.025f,Quaternion.LookRotation(forward,best.normal));
         contactMaterial.SetFloat("_Opacity",.38f*(1-Mathf.InverseLerp(1.25f,1.85f,nearest)));
     }
-    ParticleSystem MakeSmoke(float x)
+    ParticleSystem MakeSmoke(float x,bool lettering=false)
     {
-        var go=new GameObject("Billowing rear tire smoke");go.transform.SetParent(transform,false);
+        var go=new GameObject(lettering ? "Tire squeal smoke" : "Billowing rear tire smoke");
+        go.transform.SetParent(transform,false);
         go.transform.localPosition=new Vector3(x,.13f,-VisualAxleHalf);
         var ps=go.AddComponent<ParticleSystem>();
         ps.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
         var main=ps.main;
-        main.loop=true; main.duration=2.4f; main.maxParticles=250;
+        main.loop=true; main.duration=2.4f; main.maxParticles=lettering ? squealBuffer.Length : 250;
         main.startLifetime=new ParticleSystem.MinMaxCurve(1.35f,2.10f);
         main.startSpeed=new ParticleSystem.MinMaxCurve(.55f,1.35f);
         main.startSize=new ParticleSystem.MinMaxCurve(.38f,.68f);
@@ -702,6 +716,7 @@ public sealed class CarPresentation : MonoBehaviour
         main.simulationSpace=ParticleSystemSimulationSpace.World;
         var shape=ps.shape;
         shape.shapeType=ParticleSystemShapeType.Cone;shape.angle=28;shape.radius=.11f;
+        shape.enabled=!lettering;
         go.transform.localRotation=Quaternion.Euler(-22,180,0);
         var renderer=ps.GetComponent<ParticleSystemRenderer>();
         renderer.sharedMaterial=TougeWeather.ParticleMaterial();
@@ -715,7 +730,7 @@ public sealed class CarPresentation : MonoBehaviour
         var fade=ps.colorOverLifetime;fade.enabled=true;
         var gradient=new Gradient();
         gradient.SetKeys(new[]{new GradientColorKey(Color.white,0),new GradientColorKey(Color.white,1)},
-            new[]{new GradientAlphaKey(.10f,0),new GradientAlphaKey(.80f,.13f),
+            new[]{new GradientAlphaKey(lettering ? 0 : .10f,0),new GradientAlphaKey(.80f,lettering ? .075f : .13f),
                   new GradientAlphaKey(.58f,.45f),new GradientAlphaKey(0,1)});
         fade.color=gradient;
         var turbulence=ps.noise; turbulence.enabled=true;
@@ -723,6 +738,17 @@ public sealed class CarPresentation : MonoBehaviour
         turbulence.damping=true;turbulence.quality=ParticleSystemNoiseQuality.Medium;
         var rotate=ps.rotationOverLifetime;rotate.enabled=true;
         rotate.z=new ParticleSystem.MinMaxCurve(-.45f,.45f);
+        if(lettering)
+        {
+            emission.enabled=false;
+            main.cullingMode=ParticleSystemCullingMode.AlwaysSimulate;
+            // Let the strokes form before eddies break them up. Air drag
+            // sheds the car's initial momentum, leaving smoke in its wake.
+            turbulence.strength=new ParticleSystem.MinMaxCurve(.24f,new AnimationCurve(
+                new Keyframe(0,.08f),new Keyframe(.16f,.24f),new Keyframe(.46f,1)));
+            var resistance=ps.limitVelocityOverLifetime;
+            resistance.enabled=true; resistance.limit=100; resistance.drag=1.8f;
+        }
         ps.Play();return ps;
     }
 
@@ -777,19 +803,79 @@ public sealed class CarPresentation : MonoBehaviour
             float rollingSpeed = i < 2 ? forward : drive.RearTreadSpeed;
             wheels[i].Rotate(rollingSpeed/TireRadius*Mathf.Rad2Deg*Time.deltaTime,0,0,Space.Self);
         }
+    }
+
+    public void ClearSmoke()
+    {
+        foreach(var ps in smoke) if(ps) ps.Clear();
+        if(squealSmoke) squealSmoke.Clear();
+        plumeVolume=nextSqueal=0;
+    }
+
+    void UpdateTireSmoke()
+    {
         float slide=drive.Grounded && drive.Speed>2.5f
             ? Mathf.Max(drive.Handbrake,Mathf.InverseLerp(6,25,Mathf.Abs(drive.DriftAngle))) : 0;
         slide=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.13f,1,slide));
         float burn=drive.Wheelspin*Mathf.InverseLerp(55,95,Mathf.Abs(drive.DriftAngle));
-        foreach(var ps in smoke)
+        float perSecond=slide*(28+22*slide+18*burn), perMetre=slide*1.7f;
+        int source=-1;
+        float nearest=float.PositiveInfinity;
+        for(int i=0;i<2;i++)
         {
-            if(!ps) continue;
-            var e=ps.emission;
-            e.rateOverTime=slide*(28+22*slide+18*burn);
-            // Fill gaps in the plume as the tires move faster, rather than
-            // spacing isolated particles farther apart at highway speed.
-            e.rateOverDistance=slide*1.7f;
+            var ps=smoke[i];
+            var wheel=mounts[i+2];
+            if(!ps || !wheel) continue;
+            Vector3 origin=wheel.position-body.up*(TireRadius*.68f);
+            ps.transform.SetPositionAndRotation(origin,body.rotation*Quaternion.Euler(-22,180,0));
+            bool skidding=slide>0 && drive.TryGetWheelGround(i+2,out Vector3 ground) &&
+                (wheel.position-ground).sqrMagnitude<.50f*.50f;
+            var emission=ps.emission;
+            emission.rateOverTime=skidding ? perSecond : 0;
+            emission.rateOverDistance=skidding ? perMetre : 0;
+            if(!skidding || !inkEnabled || !smokeCamera) continue;
+            // Use the visible side of the car for a single readable plume.
+            float distance=(smokeCamera.position-origin).sqrMagnitude;
+            if(distance<nearest) { source=i; nearest=distance; }
         }
+        // Integrate the same rates used by the tires. A steering input on
+        // its own cannot produce lettering. Live puffs expire independently.
+        if(source<0) { plumeVolume=0; return; }
+        plumeVolume+=(perSecond+perMetre*drive.Speed)*Time.deltaTime;
+        if(plumeVolume<1 || Time.time<nextSqueal) return;
+        EmitSquealSmoke(source,slide);
+        plumeVolume=0;
+        nextSqueal=Time.time+.7f;
+    }
+
+    void EmitSquealSmoke(int source,float slide)
+    {
+        int count=squealSmoke.GetParticles(squealBuffer);
+        if(count+squealShape.Length>squealBuffer.Length) return;
+        // Choose a readable plane only at birth. The particles are free in
+        // world space even when the car rotates or the camera orbits.
+        Vector3 right=Vector3.ProjectOnPlane(smokeCamera.right,Vector3.up).normalized;
+        Vector3 outward=body.right*(source==0 ? -1 : 1);
+        Vector3 origin=smoke[source].transform.position+outward*.12f;
+        Vector3 travel=Vector3.ProjectOnPlane(drive.WorldVelocity,drive.GroundNormal);
+        Vector3 wake=travel*.84f+outward*.88f+Vector3.up*.58f;
+        float opacity=Mathf.Lerp(.45f,1,slide);
+        float Random01() => (float)smokeRandom.NextDouble();
+        foreach(Vector2 sample in squealShape)
+        {
+            Vector3 offset=right*sample.x+Vector3.up*sample.y;
+            float lifetime=Mathf.Lerp(1.35f,2.1f,Random01());
+            Vector3 flutter=new Vector3(Random01()-.5f,Random01()-.5f,Random01()-.5f);
+            squealBuffer[count++]=new ParticleSystem.Particle {
+                position=origin+offset*.51f,
+                velocity=wake+offset*2.45f+flutter*.073f,
+                startLifetime=lifetime, remainingLifetime=lifetime,
+                randomSeed=(uint)smokeRandom.Next(1,int.MaxValue),
+                rotation=360*Random01(), startSize=Mathf.Lerp(.032f,.046f,Random01()),
+                startColor=new Color(.87f,.90f,.93f,opacity*Mathf.Lerp(.55f,.82f,Random01()))
+            };
+        }
+        squealSmoke.SetParticles(squealBuffer,count);
     }
 
     // Presentation only: the physical steering stays entirely under A/D.
@@ -859,14 +945,7 @@ public sealed class CarPresentation : MonoBehaviour
         UpdateDriftLightTrails();
         if(trails[0]==null) return;
         bool sliding=drive.Speed>2.5f && (drive.Handbrake>.15f || Mathf.Abs(drive.DriftAngle)>7);
-        // Effects follow the actual rear wheels rather than their former
-        // positions on the upright parent.
-        for (int i=0;i<2;i++)
-        {
-            if (!smoke[i] || !mounts[i+2]) continue;
-            smoke[i].transform.SetPositionAndRotation(mounts[i+2].position-body.up*(TireRadius*.68f),
-                body.rotation*Quaternion.Euler(-22,180,0));
-        }
+        UpdateTireSmoke();
         for (int i=0;i<2;i++)
         {
             Trail trail=trails[i];
